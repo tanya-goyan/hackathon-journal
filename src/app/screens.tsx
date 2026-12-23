@@ -1,28 +1,36 @@
 /** Home, calendar, search, streak, collections, Trash and privacy. */
-import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { counts } from '../domain/entry';
 import { addDays, isoDate, weekday } from '../domain/streak';
-import { Ic, Leaves, Plant, plantDay, plantHint, plural } from './art';
+import { Ic, Leaves, Petals, Plant, plantDay, plantHint, plural } from './art';
+import { KINDS } from './capture';
+import { growthMs, musicOn, playGrowth, quiet, setMusic } from './music';
 import { Confirm, DayList, Dialog, Empty, EntryRow, fmt, Header, listed, longDate, relDate, titleOf, useJournal, useUi } from './ui';
 
-function Composer({ date, collectionIds }: { date?: string; collectionIds?: string[] }) {
+/** Voice, Video and Photo buttons. */
+function Captures({ date, collectionIds }: { date?: string; collectionIds?: string[] }) {
+  const { write } = useUi();
+  return (
+    <div className="caps">
+      {(['voice', 'video', 'photo'] as const).map((k) => (
+        <button key={k} className="btn take" onClick={() => write(date, collectionIds, k)} aria-label={`Add ${k}`} title={KINDS[k].label}>
+          {KINDS[k].icon}
+          <span>{KINDS[k].label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Composer({ collectionIds }: { collectionIds?: string[] }) {
   const { write } = useUi();
   return (
     <div className="composer">
-      <button className="write" onClick={() => write(date, collectionIds)}>
+      <button className="write" onClick={() => write(undefined, collectionIds)}>
         <Ic n="edit" />
         <span>Write</span>
       </button>
-      <div className="caps">
-        <button className="btn take" onClick={() => write(date, collectionIds, 'voice')} aria-label="Add voice">
-          <Ic n="mic" />
-          <span>Voice</span>
-        </button>
-        <button className="btn take" onClick={() => write(date, collectionIds, 'photo')} aria-label="Add photo">
-          <Ic n="photo_camera" />
-          <span>Photo</span>
-        </button>
-      </div>
+      <Captures collectionIds={collectionIds} />
     </div>
   );
 }
@@ -52,15 +60,14 @@ export function Home() {
           ) : (
             <section className="firstNote">
               <h2>{j.status.ready || !j.status.online ? 'What would you like to remember?' : 'Getting your journal…'}</h2>
-              <p className="sub">Write a line, speak, or add a photo above.</p>
+              <p className="sub">Write a line, speak, or capture a moment above.</p>
             </section>
           )}
         </div>
         <aside className="aside">
-          <button className="plantcard" onClick={() => go({ v: 'streak' })} aria-label="Open streak page">
+          <button className={`plantcard ${plantDay(s.current) < 10 ? 'young' : ''}`} onClick={() => go({ v: 'streak' })} aria-label="Open streak page">
             <Plant streak={s.current} />
             <b>{plural(s.current, 'day')} in a row</b>
-            <span>{plantHint(s.current)}</span>
           </button>
         </aside>
       </div>
@@ -84,6 +91,7 @@ export function Calendar() {
   const today = isoDate();
   const [day, setDay] = useState(calendarDay || today);
   const [month, setMonth] = useState(day.slice(0, 7));
+  const [year, setYear] = useState(false);
   const grid = useRef<HTMLDivElement>(null);
   const count = new Map<string, number>();
   for (const e of j.entries.values()) if (counts(e)) count.set(e.entryDate, (count.get(e.entryDate) ?? 0) + 1);
@@ -107,34 +115,96 @@ export function Calendar() {
   };
   // One tab stop inside the grid, always on a day that is visible.
   const stop = days.includes(day) ? day : days[0];
+  const step = year ? 12 : 1;
+  const now = today.slice(0, 7);
+  const last = year ? month.slice(0, 4) >= today.slice(0, 4) : month >= now;
+  const nav = (
+    <div className="cal-h">
+      <h1>
+        <button className="cal-title" aria-expanded={year} aria-label={year ? 'Back to month' : `${monthName(month)}, choose another month`} onClick={() => setYear(!year)}>
+          {year ? month.slice(0, 4) : monthName(month)}
+        </button>
+      </h1>
+      <span className="sp" />
+      {(month !== now || year) && (
+        <button
+          className="btn"
+          onClick={() => {
+            setYear(false);
+            pick(today);
+          }}
+        >
+          Today
+        </button>
+      )}
+      <button className="btn icon" aria-label={`Previous ${year ? 'year' : 'month'}`} onClick={() => setMonth(shift(month, -step))}>
+        <Ic n="chevron_left" />
+      </button>
+      <button
+        className="btn icon"
+        aria-label={`Next ${year ? 'year' : 'month'}`}
+        disabled={last}
+        onClick={() => setMonth(shift(month, step) > now ? now : shift(month, step))}
+      >
+        <Ic n="chevron_right" />
+      </button>
+    </div>
+  );
+  if (year)
+    return (
+      <>
+        <Header title="Calendar" />
+        <div className="page wide cal">
+          {nav}
+          <div className="year">
+            {Array.from({ length: 12 }, (_, i) => {
+              const m = `${month.slice(0, 4)}-${String(i + 1).padStart(2, '0')}`;
+              const list = daysIn(m);
+              const n = list.reduce((k, d) => k + (count.get(d) ?? 0), 0);
+              return (
+                <button
+                  key={m}
+                  className="mini"
+                  disabled={m > now}
+                  aria-label={`${monthName(m)}, ${plural(n, 'journal')}`}
+                  onClick={() => {
+                    setMonth(m);
+                    setYear(false);
+                  }}
+                >
+                  <span className="mini-h">
+                    <b>{fmt(`${m}-01`, { month: 'short' })}</b>
+                    <span>{n || ''}</span>
+                  </span>
+                  <span className="mini-g">
+                    {Array.from({ length: weekday(list[0]) }, (_, k) => (
+                      <i key={`x${k}`} />
+                    ))}
+                    {list.map((d) => (
+                      <i key={d} className={`on${Math.min(count.get(d) ?? 0, 3)}`} />
+                    ))}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </>
+    );
   return (
     <>
       <Header title="Calendar" />
       <div className="page wide cal">
         <div className="cal-l">
-          <div className="cal-h">
-            <h1>{monthName(month)}</h1>
-            <span className="sp" />
-            {month !== today.slice(0, 7) && (
-              <button className="btn" onClick={() => pick(today)}>
-                Today
-              </button>
-            )}
-            <button className="btn icon" aria-label="Previous month" onClick={() => setMonth(shift(month, -1))}>
-              <Ic n="chevron_left" />
-            </button>
-            <button className="btn icon" aria-label="Next month" disabled={month >= today.slice(0, 7)} onClick={() => setMonth(shift(month, 1))}>
-              <Ic n="chevron_right" />
-            </button>
-          </div>
+          {nav}
           <p className="sub">{plural(total, 'journal')} this month</p>
           <div className="dow" aria-hidden="true">
-            {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((x, i) => (
+            {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((x, i) => (
               <span key={i}>{x}</span>
             ))}
           </div>
           <div className="grid" ref={grid} onKeyDown={keys}>
-            {Array.from({ length: (weekday(days[0]) + 6) % 7 }, (_, i) => (
+            {Array.from({ length: weekday(days[0]) }, (_, i) => (
               <span key={`x${i}`} />
             ))}
             {days.map((d) => {
@@ -165,6 +235,7 @@ export function Calendar() {
               <Ic n="add" />
               New journal
             </button>
+            <Captures date={day} />
           </div>
           {rows.map((r) => (
             <EntryRow key={r[0]} row={r} />
@@ -237,7 +308,7 @@ export function Search() {
 
 export function StreakPage() {
   const j = useJournal();
-  const { write } = useUi();
+  const { write, dialog } = useUi();
   const s = j.streak();
   return (
     <>
@@ -268,6 +339,11 @@ export function StreakPage() {
             </div>
           </dl>
           <p className="sub">Any entry counts, even one line. Miss a day and your weekly rest day covers it.</p>
+          {s.current > 0 && (
+            <button className="btn" onClick={() => dialog(<GrowthDialog streak={s.current} />)}>
+              Watch my garden grow
+            </button>
+          )}
           {!s.wroteToday && (
             <button className="btn pri" onClick={() => write()}>
               <Ic n="edit" />
@@ -364,7 +440,7 @@ export function Trash() {
       <Header title="Trash" back />
       <div className="page preferences">
         <h1>Trash</h1>
-        <p className="sub">Journals are removed for good after 30 days. Hidden copies of photos and recordings expire about a week after that.</p>
+        <p className="sub">Journals are removed for good after 30 days. </p>
         {rows.map(([id, e]) => (
           <div className="optionRow" key={id}>
             <span>
@@ -411,5 +487,50 @@ export function Privacy() {
         <p>Browser extensions with access to this page can read what is on screen. If you turn on transcription, some browsers send live audio to their maker.</p>
       </div>
     </>
+  );
+}
+
+/** The plant growing, with its tune. Shown at 5 and 30 days, or on request. */
+export function GrowthDialog({ streak, celebrate }: { streak: number; celebrate?: boolean }) {
+  const { dialog } = useUi();
+  const [music, set] = useState(musicOn);
+  const [round, setRound] = useState(celebrate ? 1 : 0);
+  const d = plantDay(streak);
+  const big = d === 30;
+  useEffect(() => {
+    if (round) playGrowth(big);
+    return quiet;
+  }, [round]);
+  const title = !celebrate ? 'Your plant' : big ? 'Thirty days, fully grown' : `${plural(streak, 'day')} in a row`;
+  return (
+    <Dialog title={title} center under={celebrate ? <Petals n={big ? 60 : 34} /> : undefined}>
+      <div className={`c-art ${round ? 'growing' : ''}`} key={round} style={{ '--grow': `${growthMs(big)}ms` } as React.CSSProperties}>
+        <Plant streak={streak} />
+      </div>
+      <p>
+        {plural(streak, 'day')} in a row · Plant day {d} of 30
+      </p>
+      <p className="sub">{plantHint(streak)}</p>
+      <div className="music">
+        <button
+          className="btn ghost"
+          aria-pressed={music}
+          onClick={() => {
+            setMusic(!music);
+            set(!music);
+          }}
+        >
+          {music ? '♫ Music on' : 'Music off'}
+        </button>
+        <button className="btn ghost" onClick={() => setRound(round + 1)}>
+          {round ? '↻ Replay' : 'Watch my garden grow'}
+        </button>
+      </div>
+      <div className="acts">
+        <button className="btn pri" onClick={() => dialog(null)}>
+          Done
+        </button>
+      </div>
+    </Dialog>
   );
 }

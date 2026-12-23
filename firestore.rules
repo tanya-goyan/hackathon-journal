@@ -6,6 +6,10 @@ service cloud.firestore {
       return request.auth.token.firebase.sign_in_provider == 'google.com'
           || request.auth.token.email_verified == true;
     }
+    // scripts/connect.mjs fills this list from invited.txt when it uploads the rules.
+    function invited() {
+      return [/* invited.txt */];
+    }
     function owns(uid) {
       return request.auth != null && request.auth.uid == uid && verified();
     }
@@ -67,7 +71,8 @@ service cloud.firestore {
         && request.resource.data.oldVks == null
         && request.resource.data.createdAt == request.time
         // Private release gate. Remove this line to open sign-up.
-        && exists(/databases/$(database)/documents/allowedUsers/$(uid))
+        && (request.auth.token.get('email', '') in invited()
+            || exists(/databases/$(database)/documents/allowedUsers/$(uid)))
         && !exists(/databases/$(database)/documents/deletions/$(uid));
       allow update: if owns(uid) && vaultShape()
         && request.resource.data.createdAt == resource.data.createdAt
@@ -117,6 +122,25 @@ service cloud.firestore {
         allow update: if owns(uid) && envelope(uid, 4124) && nextRev()
           && request.resource.data.deleted == false;
       }
+    }
+    // Encrypted media pieces, used only when the project has no Cloud Storage.
+    match /users/{uid}/media/{piece} {
+      allow read, delete: if owns(uid);
+      allow create: if owns(uid)
+        && exists(/databases/$(database)/documents/users/$(uid))
+        && piece.matches('^[A-Za-z0-9_-]{20,32}_(full|thumb)-[0-9]{1,3}_[0-9]$')
+        && request.resource.data.keys().hasOnly(['v', 'i', 'count', 'ct', 'createdAt'])
+        && request.resource.data.keys().hasAll(['v', 'i', 'count', 'ct', 'createdAt'])
+        && request.resource.data.v == 1
+        && request.resource.data.i is int
+        && request.resource.data.count is int
+        && request.resource.data.i >= 0
+        && request.resource.data.i < request.resource.data.count
+        && request.resource.data.count <= 5
+        && request.resource.data.ct is bytes
+        && request.resource.data.ct.size() > 0
+        && request.resource.data.ct.size() <= 921600
+        && request.resource.data.createdAt == request.time;
     }
     // allowedUsers, deletions and everything else: no rule, so no access.
   }

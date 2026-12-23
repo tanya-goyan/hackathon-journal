@@ -88,5 +88,6 @@ export class LocalStore {
 
   getMeta = <T>(k: string) => this.run<T | undefined>('meta', 'readonly', (s) => s.get(k));
   setMeta = (k: string, v: unknown) => this.run('meta', 'readwrite', (s) => s.put(v, k));
+  delMeta = (k: string) => this.run('meta', 'readwrite', (s) => s.delete(k));
   close = () => this.db.close();
 }

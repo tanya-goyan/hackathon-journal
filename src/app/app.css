@@ -42,6 +42,18 @@ body { overflow: hidden; }
 .confetti svg { position: absolute; top: -40px; }
 .toast button { font-weight: 700; margin-left: 12px; text-decoration: underline; pointer-events: auto; min-height: 32px; }
 .toast.on { pointer-events: auto; }
+.pinBox { position: relative; display: block; cursor: text; }
+.pinBox input { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 16px; }
+.pinBox .samplePin { padding: 8px 0; border-radius: 12px; margin: 6px 0 10px; }
+.pinBox .samplePin i.on { background: var(--accent); }
+.pinBox:focus-within .samplePin { outline: 2px solid var(--accent); }
+.dateChip { position: relative; cursor: pointer; }
+.dateChip input[type='date'] { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.gate .btn svg { flex: none; }
+.preferences .fine { overflow: hidden; text-overflow: ellipsis; }
+.growing .art > path:first-of-type { stroke-dasharray: 400; animation: stem var(--grow) ease-out both; }
+.growing .art g { animation: fade calc(var(--grow) * 0.9) both; }
+@keyframes stem { from { stroke-dashoffset: 400; } to { stroke-dashoffset: 0; } }
 .spin { min-height: 100dvh; display: grid; place-items: center; }
 .recdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); margin-right: 8px; }
 .clock { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; }

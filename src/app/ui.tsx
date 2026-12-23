@@ -4,10 +4,11 @@ import type { Journal } from '../data/journal';
 import { counts, type Entry, type Media } from '../domain/entry';
 import { addDays, isoDate } from '../domain/streak';
 import type { Theme } from '../shared/gate';
+import type { Kind } from './capture';
 import { Ic, Leaves, plural } from './art';
 
 export type Route =
-  | { v: 'home' | 'calendar' | 'search' | 'streak' | 'settings' | 'security' | 'trash' | 'privacy' }
+  | { v: 'home' | 'calendar' | 'search' | 'streak' | 'settings' | 'security' | 'storage' | 'trash' | 'privacy' }
   | { v: 'editor'; id: string }
   | { v: 'collection'; id: string };
 
@@ -23,7 +24,7 @@ export interface Ui {
   dialog: (d: ReactNode) => void;
   toast: (text: string, action?: { label: string; run: () => void }) => void;
   lock: () => void;
-  write: (date?: string, collectionIds?: string[], add?: 'voice' | 'photo') => void;
+  write: (date?: string, collectionIds?: string[], add?: Kind) => void;
 }
 export const UiContext = createContext<Ui>(null!);
 export const useUi = () => useContext(UiContext);
@@ -85,8 +86,10 @@ export function EntryRow({ row: [id, e] }: { row: Row }) {
   const { go, journal } = useUi();
   const photo = e.media.find((m) => m.kind === 'photo');
   const audio = e.media.find((m) => m.kind === 'audio');
+  const video = e.media.find((m) => m.kind === 'video');
+  const clip = audio ?? video;
   const names = e.collectionIds.flatMap((c) => journal.collections.get(c)?.name ?? []);
-  const text = e.body.trim() || audio?.transcript?.text || photo?.caption || '';
+  const text = e.body.trim() || audio?.transcript?.text || photo?.caption || clip?.caption || (video ? 'Video' : audio ? 'Voice note' : '');
   return (
     <button className="row" onClick={() => go({ v: 'editor', id })}>
       <span className="row-t">
@@ -96,10 +99,9 @@ export function EntryRow({ row: [id, e] }: { row: Row }) {
         <span className="meta">
           <span>{fmtTime(e.entryTime)}</span>
           {names.length > 0 && <span>{names.join(', ')}</span>}
-          {audio && (
+          {clip && (
             <span className="m-a">
-              <Ic n="mic" />
-              {mmss(audio.duration ?? 0)}
+              {clip.kind === 'audio' ? <Ic n="mic" /> : 'Video'} {mmss(clip.duration ?? 0)}
             </span>
           )}
         </span>
@@ -182,7 +184,17 @@ export function Header(p: { title: ReactNode; back?: boolean | (() => void); rig
 }
 
 /** A dialog that takes focus, closes with Escape and gives focus back. */
-export function Dialog(p: { title: string; children: ReactNode; onClose?: () => void; center?: boolean; under?: ReactNode }) {
+export function Dialog(p: {
+  title: string;
+  children: ReactNode;
+  onClose?: () => void;
+  center?: boolean;
+  under?: ReactNode;
+  className?: string;
+  phase?: string;
+  /** The content draws its own heading. */
+  bare?: boolean;
+}) {
   const { dialog } = useUi();
   const ref = useRef<HTMLDivElement>(null);
   const close = p.onClose ?? (() => dialog(null));
@@ -197,22 +209,22 @@ export function Dialog(p: { title: string; children: ReactNode; onClose?: () => 
     <div className={`ov ${p.center ? 'cele' : ''}`} onKeyDown={(e) => e.key === 'Escape' && close()}>
       <div className="scrim" onClick={close} />
       {p.under}
-      <div className="dlg" role="dialog" aria-modal="true" aria-label={p.title} tabIndex={-1} ref={ref}>
-        <h2>{p.title}</h2>
+      <div className={`dlg ${p.className ?? ''}`} data-phase={p.phase} role="dialog" aria-modal="true" aria-label={p.title} tabIndex={-1} ref={ref}>
+        {!p.bare && <h2>{p.title}</h2>}
         {p.children}
       </div>
     </div>
   );
 }
 
-export function Confirm(p: { title: string; children: ReactNode; yes: string; danger?: boolean; onYes: () => void }) {
+export function Confirm(p: { title: string; children: ReactNode; yes: string; no?: string; danger?: boolean; onYes: () => void }) {
   const { dialog } = useUi();
   return (
     <Dialog title={p.title}>
       <div>{p.children}</div>
       <div className="acts">
         <button className="btn ghost" onClick={() => dialog(null)}>
-          Cancel
+          {p.no ?? 'Cancel'}
         </button>
         <button
           className={`btn ${p.danger ? 'danger' : 'pri'}`}

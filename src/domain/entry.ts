@@ -11,7 +11,7 @@ export interface Transcript {
 
 export interface Media {
   mediaId: string;
-  kind: 'photo' | 'audio';
+  kind: 'photo' | 'audio' | 'video';
   /** Base64 of this file's own random key. */
   key: string;
   mime: string;

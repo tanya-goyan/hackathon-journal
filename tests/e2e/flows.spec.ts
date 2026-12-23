@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { unzipSync, strFromU8 } from 'fflate';
 
-const PHRASE = 'orbit velvet cactus lantern mosaic tundra';
+const PIN = '482913';
 const MARK = 'zebra-marker-7f3a';
 let n = 0;
 const newEmail = () => `user${Date.now()}${n++}@example.com`;
@@ -29,37 +29,50 @@ async function virtualPasskey(page: Page) {
 }
 
 async function signIn(page: Page, email: string) {
-  await page.goto('/app');
-  await page.getByLabel(/Test account/).fill(email);
-  await page.getByRole('button', { name: 'Continue with test account' }).click();
+  await page.goto('/signin');
+  await page.evaluate((e) => localStorage.setItem('test-email', e), email);
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
 }
 
+async function choosePin(page: Page, pin = PIN) {
+  await page.getByLabel('New 6-digit PIN').fill(pin);
+  await page.getByLabel('Repeat your PIN').fill(pin);
+}
+
+/** Saves the recovery code and passes the two checks. */
 async function saveCode(page: Page): Promise<string> {
-  const code = (await page.locator('#code').innerText()).trim();
+  await expect(page.locator('#code b')).toHaveCount(7);
+  const groups = await page.locator('#code b').allInnerTexts();
   await page.getByRole('button', { name: 'I saved the code' }).click();
-  const g = code.split('-');
-  await page.getByLabel('Group 2', { exact: true }).fill(g[1]);
-  await page.getByLabel('Group 5', { exact: true }).fill(g[4]);
-  await page.getByRole('button', { name: 'Finish' }).click();
+  await page.locator('.codeChoices').getByRole('button', { name: groups[1], exact: true }).click();
+  await page.locator('.codeChoices').getByRole('button', { name: groups[4], exact: true }).click();
+  return groups.join('-');
+}
+
+async function setUp(page: Page, email: string): Promise<string> {
+  await signIn(page, email);
+  await choosePin(page);
+  const code = await saveCode(page);
+  await page.getByRole('button', { name: 'Look around first' }).click();
+  await expect(page.getByText('What would you like to remember?')).toBeVisible();
   return code;
 }
 
-/** Sign in, choose one unlock method, start writing. Nothing else is asked. */
-async function setUp(page: Page, email: string, how: 'passkey' | 'phrase' = 'phrase') {
-  await signIn(page, email);
-  if (how === 'passkey') await page.getByRole('button', { name: 'Create a passkey' }).click();
-  else {
-    await page.getByRole('button', { name: /Use a passphrase/ }).click();
-    await page.getByLabel('Your passphrase').fill(PHRASE);
-    await page.getByRole('button', { name: 'Use this passphrase' }).click();
-  }
-  await expect(page.getByText('What would you like to remember?')).toBeVisible();
+async function unlock(page: Page, pin = PIN) {
+  await page.getByLabel('6-digit PIN').fill(pin);
+  await expect(page.getByRole('button', { name: 'Write', exact: true })).toBeVisible();
 }
 
-async function unlock(page: Page, phrase = PHRASE) {
-  await page.getByLabel('Passphrase', { exact: true }).fill(phrase);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+/** Uses the recovery code, sets a PIN and returns the replacement code. */
+async function recover(page: Page, code: string, pin = PIN): Promise<string> {
+  await page.getByRole('button', { name: 'Use a recovery code' }).click();
+  await page.getByLabel('Recovery code').fill(code);
+  await page.getByRole('button', { name: 'Verify code' }).click();
+  await choosePin(page, pin);
+  const next = await saveCode(page);
+  await page.getByRole('button', { name: 'Open journal' }).click();
   await expect(page.getByRole('button', { name: 'Write', exact: true })).toBeVisible();
+  return next;
 }
 
 const body = (page: Page) => page.getByLabel('Journal text');
@@ -77,20 +90,20 @@ async function openMenu(page: Page, item: string) {
 }
 async function synced(page: Page) {
   await openMenu(page, 'Settings');
-  await expect(page.getByRole('button', { name: /^Sync/ })).toContainText('Up to date', { timeout: 30_000 });
-  await openMenu(page, 'Journals');
+  await expect(page.getByRole('button', { name: /^Storage & sync/ })).toContainText('Up to date', { timeout: 30_000 });
+  await page.getByRole('button', { name: 'Back' }).click();
 }
 const daysAgo = (k: number) => {
   const d = new Date();
   d.setDate(d.getDate() - k);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-async function secondDevice(browser: Browser, email: string): Promise<[BrowserContext, Page]> {
+async function secondDevice(browser: Browser, email: string, code: string): Promise<[BrowserContext, Page, string]> {
   const c = await browser.newContext();
   const p = await c.newPage();
   await signIn(p, email);
-  await unlock(p);
-  return [c, p];
+  await expect(p.getByText('Open your journal here.')).toBeVisible();
+  return [c, p, await recover(p, code, '907351')];
 }
 
 /** A small JPEG with a fake GPS EXIF block added. */
@@ -109,55 +122,115 @@ async function photoWithExif(page: Page): Promise<Buffer> {
   return Buffer.concat([jpg.subarray(0, 2), Buffer.from([0xff, 0xe1, 0, exif.length + 2]), exif, jpg.subarray(2)]);
 }
 
-test('passkey setup, lock, unlock, theme and page security', async ({ page }) => {
+test('PIN setup, wrong PIN, lock, theme and page security', async ({ page }) => {
   const bad = watch(page);
-  await virtualPasskey(page);
-  await setUp(page, newEmail(), 'passkey');
-  await write(page, 'First note', 'Hello garden');
-  await expect(page.getByText('First note')).toBeVisible();
+  await signIn(page, newEmail());
+  await page.getByLabel('New 6-digit PIN').fill('123456');
+  await expect(page.getByText(/too easy to guess/)).toBeVisible();
+  await page.getByLabel('New 6-digit PIN').fill(PIN);
+  await page.getByLabel('Repeat your PIN').fill('111222');
+  await expect(page.getByText(/didn’t match/)).toBeVisible();
+  await page.getByLabel('Repeat your PIN').fill(PIN);
+  await saveCode(page);
+  await page.getByRole('button', { name: 'Write an entry' }).click();
+  await body(page).fill('Hello garden');
+  await done(page);
+  await expect(page.getByText('Hello garden')).toBeVisible();
   await openMenu(page, 'Dark theme');
   await expect(page.locator('.app')).toHaveAttribute('data-theme', 'dark');
   await page.getByRole('button', { name: 'Lock now' }).click();
   await expect(page.getByText('Welcome back.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Use a recovery code' })).toHaveCount(0); // None was made.
-  await expect(page.getByText('First note')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Unlock with passkey' }).click();
-  await expect(page.getByText('First note')).toBeVisible();
-  const scripts = await page.evaluate(() => performance.getEntriesByType('resource').map((r) => r.name));
-  expect(scripts.filter((u) => !u.startsWith('http://localhost:5173/') && !u.startsWith('blob:'))).toEqual([]);
+  await expect(page.getByText('Hello garden')).toHaveCount(0);
+  await page.getByLabel('6-digit PIN').fill('482914');
+  await expect(page.getByText(/9 tries left/)).toBeVisible();
+  await unlock(page);
+  await expect(page.getByText('Hello garden')).toBeVisible();
+  const loaded = await page.evaluate(() => performance.getEntriesByType('resource').map((x) => x.name));
+  expect(loaded.filter((u) => !u.startsWith('http://localhost:5173/') && !u.startsWith('blob:'))).toEqual([]);
   expect(page.url()).toBe('http://localhost:5173/app');
   expect(bad).toEqual([]);
 });
 
-test('optional backup: the recovery code works once, then fails', async ({ page }) => {
-  await setUp(page, newEmail());
-  await expect(page.getByRole('button', { name: 'Add a backup' })).toHaveCount(0); // Nothing to lose yet.
+test('ten wrong PINs remove the PIN, and the recovery code gets back in once', async ({ page }) => {
+  const code = await setUp(page, newEmail());
   await write(page, 'Keep me', 'Still here');
-  await page.getByRole('button', { name: 'Add a backup' }).click();
-  const dialog = page.getByRole('dialog');
-  await dialog.getByLabel('Passphrase', { exact: true }).fill(PHRASE);
-  await dialog.getByRole('button', { name: 'Unlock', exact: true }).click();
-  const code = await saveCode(page);
-  await expect(page.getByText('Recovery code saved')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Add a backup' })).toHaveCount(0);
   await synced(page);
   await page.reload();
+  for (let left = 9; left >= 1; left--) {
+    await page.getByLabel('6-digit PIN').fill('000001');
+    await expect(page.getByText(new RegExp(`${left} (try|tries) left`))).toBeVisible();
+  }
+  await page.getByLabel('6-digit PIN').fill('000001');
+  await expect(page.getByText(/Too many wrong tries/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('6-digit PIN')).toHaveCount(0);
+
   await page.getByRole('button', { name: 'Use a recovery code' }).click();
   await page.getByLabel('Recovery code').fill(code.slice(0, -1) + (code.endsWith('7') ? '8' : '7'));
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByRole('button', { name: 'Verify code' }).click();
   await expect(page.getByText(/typing mistake/)).toBeVisible();
-  await page.getByLabel('Recovery code').fill(code);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await page.getByRole('button', { name: /Use a passphrase/ }).click();
-  await page.getByRole('button', { name: 'Use this passphrase' }).click();
-  const next = await saveCode(page);
+  await page.getByRole('button', { name: 'Try another way' }).click();
+  const next = await recover(page, code, '593817');
+  expect(next).not.toBe(code);
   await expect(page.getByText('Keep me')).toBeVisible();
+
   await page.reload();
+  await page.getByRole('button', { name: 'Forgot PIN?' }).click();
   await page.getByRole('button', { name: 'Use a recovery code' }).click();
   await page.getByLabel('Recovery code').fill(code);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await expect(page.getByText(/can’t unlock from here/)).toBeVisible();
-  expect(next).not.toBe(code);
+  await page.getByRole('button', { name: 'Verify code' }).click();
+  await expect(page.getByText(/didn’t open your journal/)).toBeVisible();
+});
+
+test('a recovery passkey resets a forgotten PIN, and the PIN can be changed', async ({ page }) => {
+  await virtualPasskey(page);
+  await setUp(page, newEmail());
+  await write(page, 'Passkey note', 'Safe');
+  await synced(page);
+  await openMenu(page, 'Settings');
+  await page.getByRole('button', { name: /^Privacy & unlock/ }).click();
+  await page.getByRole('button', { name: /^Recovery passkey/ }).click();
+  await page.getByLabel('6-digit PIN').fill(PIN);
+  await page.getByRole('button', { name: 'Create passkey' }).click();
+  await expect(page.getByText('Passkey added')).toBeVisible();
+  await page.getByRole('button', { name: /^Change PIN/ }).click();
+  await page.getByLabel('6-digit PIN').fill(PIN);
+  await choosePin(page, '739104');
+  await expect(page.getByText('PIN changed on this device')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Forgot PIN?' }).click();
+  await page.getByRole('button', { name: 'Use a passkey' }).click();
+  await choosePin(page, '260485');
+  await expect(page.getByText('Your new PIN is ready.')).toBeVisible();
+  await page.getByRole('button', { name: 'Open journal' }).click();
+  await expect(page.getByText('Passkey note')).toBeVisible();
+  await page.reload();
+  await unlock(page, '260485');
+});
+
+test('video, undo and redo', async ({ page }) => {
+  await setUp(page, newEmail());
+  await page.getByRole('button', { name: 'Add video' }).click();
+  await page.getByRole('button', { name: 'Record video' }).click();
+  await expect(page.getByText('Camera preview · Not recording')).toBeVisible();
+  await page.getByRole('button', { name: 'Start recording' }).click();
+  await page.waitForTimeout(3500);
+  await page.getByRole('button', { name: 'Stop and keep' }).click();
+  const clip = page.getByLabel('Play video');
+  await expect(clip).toBeVisible();
+  await expect.poll(() => clip.evaluate((v: HTMLVideoElement) => v.videoWidth)).toBeGreaterThan(0);
+  await body(page).fill('Words with a clip');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(body(page)).toHaveValue('');
+  await page.getByRole('button', { name: 'Redo' }).click();
+  await expect(body(page)).toHaveValue('Words with a clip');
+  await page.getByRole('button', { name: 'Remove video' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
+  await expect(clip).toHaveCount(0);
+  await body(page).press('Control+z');
+  await expect(clip).toBeVisible();
+  await done(page);
+  await synced(page);
 });
 
 test('streak, celebration, calendar, collections, search and Trash', async ({ page }) => {
@@ -174,22 +247,27 @@ test('streak, celebration, calendar, collections, search and Trash', async ({ pa
 
   await page.getByRole('button', { name: 'Open calendar' }).click();
   await expect(page.locator('.cell.today')).toHaveAttribute('aria-label', /1 entry$/);
+  await page.getByRole('button', { name: /choose another month/ }).click();
+  await expect(page.locator('.mini')).toHaveCount(12);
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
 
   await openMenu(page, 'Journals');
   await page.getByRole('button', { name: /^Today A walk/ }).click();
   await page.getByRole('button', { name: 'Add to collection' }).click();
-  await page.getByRole('button', { name: 'New collection' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /New collection/ }).click();
   await page.getByLabel('Name').fill('Travel');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Travel', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Change collection: Travel' })).toBeVisible();
   await done(page);
 
   await page.getByRole('button', { name: 'Search journals' }).click();
   await page.getByLabel('Search your journals').fill('HARBOUR');
   await expect(page.getByText('1 match', { exact: true })).toBeVisible();
   await page.locator('.row').click();
-  await page.getByRole('button', { name: 'Delete journal' }).click();
-  await expect(page.getByText('Moved to Trash')).toBeVisible();
+  await page.getByRole('button', { name: 'More entry options' }).click();
+  await page.getByRole('button', { name: 'Delete entry' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('Entry deleted')).toBeVisible();
   await page.goBack().catch(() => {});
   await openMenu(page, 'Streak');
   await expect(page.locator('#best')).toHaveText('5 days'); // Best never goes down.
@@ -203,16 +281,17 @@ test('photo loses its metadata, syncs to a second device, and nothing readable i
   const email = newEmail();
   const sent: string[] = [];
   page.on('request', (r) => sent.push(r.url() + (r.postDataBuffer()?.toString('latin1') ?? '')));
-  await setUp(page, email);
+  const code = await setUp(page, email);
   await page.getByRole('button', { name: 'Write', exact: true }).click();
   await body(page).fill(`${MARK}-body`);
   await page.getByLabel('Heading').fill(`${MARK}-heading`);
+  await page.getByRole('button', { name: 'Add photo' }).click();
   await page.locator('input[type=file]').setInputFiles({ name: `${MARK}.jpg`, mimeType: 'image/jpeg', buffer: await photoWithExif(page) });
   await page.getByLabel('Photo caption').fill(`${MARK}-caption`);
   await done(page);
   await synced(page);
 
-  const [ctx, two] = await secondDevice(browser, email);
+  const [ctx, two] = await secondDevice(browser, email, code);
   await two.getByText(`${MARK}-heading`).click();
   await expect(two.getByRole('img', { name: `${MARK}-caption` })).toBeVisible();
   const photo = await two.getByRole('img', { name: `${MARK}-caption` }).evaluate(async (i: HTMLImageElement) => {
@@ -257,17 +336,17 @@ test('photo loses its metadata, syncs to a second device, and nothing readable i
 
 test('two devices editing offline lose no text', async ({ page, context, browser }) => {
   const email = newEmail();
-  await setUp(page, email);
+  const code = await setUp(page, email);
   await write(page, 'Shared', 'Original');
   await synced(page);
-  const [ctx, two] = await secondDevice(browser, email);
+  const [ctx, two] = await secondDevice(browser, email, code);
   await expect(two.getByText('Shared')).toBeVisible();
 
   await context.setOffline(true);
   await page.getByText('Shared').click();
   await body(page).fill('From device one');
   await done(page);
-  await expect(page.getByText(/waiting to sync/)).toBeVisible();
+  await expect(page.getByText(/Offline · 1 change waiting/)).toBeVisible();
   await two.getByText('Shared').click();
   await body(two).fill('From device two');
   await done(two);
@@ -296,7 +375,7 @@ test('works offline after a reload, then syncs', async ({ page, context }) => {
   await expect(page.getByText('Before')).toBeVisible();
   await write(page, 'During', 'On a train');
   await context.setOffline(false);
-  await expect(page.getByText(/waiting to sync/)).toHaveCount(0, { timeout: 60_000 });
+  await expect(page.getByText(/change waiting/)).toHaveCount(0, { timeout: 60_000 });
   await synced(page);
   await expect(page.getByText('During')).toBeVisible();
 });
@@ -304,7 +383,9 @@ test('works offline after a reload, then syncs', async ({ page, context }) => {
 test('voice note records, plays back, and survives a crash', async ({ page }) => {
   await setUp(page, newEmail());
   await page.getByRole('button', { name: 'Add voice' }).click();
+  await page.getByRole('button', { name: 'Record audio' }).click();
   await page.getByRole('button', { name: 'Record only' }).click();
+  await page.getByRole('button', { name: 'Start recording' }).click();
   await expect(page.getByText('Recording', { exact: true })).toBeVisible();
   await page.waitForTimeout(4000);
   await page.getByRole('button', { name: 'Stop and keep' }).click();
@@ -321,6 +402,7 @@ test('voice note records, plays back, and survives a crash', async ({ page }) =>
 
   // Second recording: reload in the middle of it.
   await page.getByRole('button', { name: 'Add voice' }).click();
+  await page.getByRole('button', { name: 'Record audio' }).click();
   await page.getByRole('button', { name: 'Start recording' }).click();
   await page.waitForTimeout(7500);
   await page.reload();
@@ -332,6 +414,7 @@ test('export opens without the app and matches', async ({ page }) => {
   await setUp(page, newEmail());
   await page.getByRole('button', { name: 'Write', exact: true }).click();
   await body(page).fill('Exported words');
+  await page.getByRole('button', { name: 'Add photo' }).click();
   await page.locator('input[type=file]').setInputFiles({ name: 'a.jpg', mimeType: 'image/jpeg', buffer: await photoWithExif(page) });
   await expect(page.getByLabel('Photo caption')).toBeVisible();
   await done(page);
@@ -348,30 +431,32 @@ test('export opens without the app and matches', async ({ page }) => {
   expect(jpg.toString('latin1')).not.toContain('GPS-SECRET');
 });
 
-test('changing the vault key keeps entries and locks out the old passphrase', async ({ page, browser }) => {
+test('changing the journal key keeps entries and locks out the old code', async ({ page, browser }) => {
   const email = newEmail();
-  await setUp(page, email);
+  const first = await setUp(page, email);
   await write(page, 'Before the change', 'Old words');
   await synced(page);
-  const [ctx, two] = await secondDevice(browser, email);
+  const [ctx, two, second] = await secondDevice(browser, email, first);
+  await page.reload();
+  await unlock(page);
   await openMenu(page, 'Settings');
   await page.getByRole('button', { name: /^Privacy & unlock/ }).click();
-  await page.getByRole('button', { name: /^Change the vault key/ }).click();
+  await page.getByRole('button', { name: /^Change the journal key/ }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('Passphrase', { exact: true }).fill(PHRASE);
-  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await page.getByRole('button', { name: /Use a passphrase/ }).click();
-  const fresh = 'copper meadow signal pencil harvest violin';
-  await page.getByLabel('Your passphrase').fill(fresh);
-  await page.getByRole('button', { name: 'Use this passphrase' }).click();
+  await page.getByLabel('6-digit PIN').fill(PIN);
+  const third = await saveCode(page);
   await expect(page.getByText('Before the change')).toBeVisible();
   await expect(page.getByText(/Moving your journal/)).toHaveCount(0, { timeout: 30_000 });
+  await page.reload();
+  await unlock(page);
 
-  await expect(two.getByText(/vault key was changed/)).toBeVisible({ timeout: 30_000 });
-  await two.getByLabel('Passphrase', { exact: true }).fill(PHRASE);
-  await two.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await expect(two.getByText(/can’t unlock from here/)).toBeVisible();
-  await unlock(two, fresh);
+  await expect(two.getByText(/journal key was changed/)).toBeVisible({ timeout: 30_000 });
+  await two.getByRole('button', { name: 'Use a recovery code' }).click();
+  await two.getByLabel('Recovery code').fill(second);
+  await two.getByRole('button', { name: 'Verify code' }).click();
+  await expect(two.getByText(/didn’t open your journal/)).toBeVisible();
+  await two.getByRole('button', { name: 'Try another way' }).click();
+  await recover(two, third, '618203');
   await expect(two.getByText('Before the change')).toBeVisible();
   await ctx.close();
 });

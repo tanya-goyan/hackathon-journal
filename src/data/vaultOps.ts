@@ -6,10 +6,12 @@ import {
   decodeRecovery,
   deriveKeys,
   encodeRecovery,
+  createPinSlot,
+  MAX_PIN_TRIES,
+  openPinSlot,
   openSlot,
-  passphraseSecret,
   wrapOldVks,
-  type Kdf,
+  type PinSlot,
   type Slot,
   type SlotType,
 } from '../crypto/vault';
@@ -44,18 +46,13 @@ export async function loadVault(uid: string, store: LocalStore): Promise<(VaultR
 export interface Method {
   type: SlotType;
   secret: Bytes;
-  opts: { salt?: Bytes; credentialId?: Bytes; kdf?: Kdf; label?: string };
+  opts: { salt?: Bytes; credentialId?: Bytes; label?: string };
 }
 
 export async function passkeyMethod(email: string, label: string): Promise<Method> {
   const { id, salt, secret } = await createPasskey(email);
   return { type: 'passkey', secret, opts: { salt, credentialId: id, label } };
 }
-export const passphraseMethod = (text: string): Method => ({
-  type: 'passphrase',
-  secret: passphraseSecret(text),
-  opts: { label: 'Passphrase' },
-});
 export async function recoveryMethod(): Promise<{ method: Method; code: string }> {
   const raw = randomBytes(16);
   return { code: await encodeRecovery(raw), method: { type: 'recovery', secret: raw, opts: {} } };
@@ -121,9 +118,6 @@ async function tryEach(uid: string, slots: Slot[], type: SlotType, secret: Bytes
   throw new DecryptError();
 }
 
-export const unlockWithPassphrase = (uid: string, slots: Slot[], text: string) =>
-  tryEach(uid, slots, 'passphrase', passphraseSecret(text));
-
 /** Null means the code has a typing error, so no unlock was attempted. */
 export async function unlockWithRecovery(uid: string, slots: Slot[], code: string): Promise<Bytes | null> {
   const raw = await decodeRecovery(code);
@@ -140,10 +134,6 @@ export async function changeSlots(uid: string, vk: Bytes, kv: number, add: Metho
   await b.commit();
 }
 
-/** The last method that is not the recovery code can never be removed. */
-export const canRemove = (slots: Slot[], s: Slot) =>
-  s.type !== 'recovery' && slots.filter((x) => x.type !== 'recovery').length > 1;
-
 /** Starts a rotation: new vault key, new slots, old slots gone. Re-encryption follows in Journal. */
 export async function startRotation(uid: string, oldVk: Bytes, vault: Vault, slots: Slot[], methods: Method[]): Promise<Bytes> {
   const vk = randomBytes(32);
@@ -155,4 +145,41 @@ export async function startRotation(uid: string, oldVk: Bytes, vault: Vault, slo
   (await toSlots(uid, kv, vk, methods)).forEach((s) => putSlot(b, uid, s));
   await b.commit();
   return vk;
+}
+
+/* ---------- this device's PIN: kept here, never sent ---------- */
+
+const PIN = 'pin';
+
+/** Null when this device has no PIN yet, or its PIN belongs to a replaced vault key. */
+export async function loadPin(store: LocalStore, vault: Vault): Promise<PinSlot | null> {
+  const slot = await store.getMeta<PinSlot>(PIN);
+  return slot && slot.kv === vault.vkVersion && slot.misses < MAX_PIN_TRIES ? slot : null;
+}
+
+export async function savePin(uid: string, store: LocalStore, kv: number, vk: Bytes, pin: string): Promise<void> {
+  await store.setMeta(PIN, await createPinSlot(uid, kv, vk, pin));
+}
+
+export class PinError extends Error {
+  constructor(readonly left: number) {
+    super('wrong-pin');
+  }
+}
+
+/** Counts wrong tries. After the last one the PIN is removed and only recovery works. */
+export async function unlockWithPin(uid: string, store: LocalStore, slot: PinSlot, pin: string): Promise<Bytes> {
+  // Count first, so closing the page during the check does not give a free try.
+  const now = (await store.getMeta<PinSlot>(PIN)) ?? slot;
+  const tried = { ...now, misses: now.misses + 1 };
+  await store.setMeta(PIN, tried);
+  try {
+    const vk = await openPinSlot(uid, tried, pin);
+    await store.setMeta(PIN, { ...tried, misses: 0 });
+    return vk;
+  } catch (e) {
+    if (!(e instanceof DecryptError)) throw e;
+    if (tried.misses >= MAX_PIN_TRIES) await store.delMeta(PIN);
+    throw new PinError(MAX_PIN_TRIES - tried.misses);
+  }
 }

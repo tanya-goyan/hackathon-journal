@@ -115,11 +115,22 @@ describe('recovery code', () => {
     }
     expect(missed).toBeLessThanOrEqual(1); // a 10-bit checksum misses about 1 in 1000
   });
-  it('suggests six words and rejects weak passphrases', () => {
-    expect(v.suggestPassphrase().split(' ')).toHaveLength(6);
-    expect(v.passphraseProblem('short')).toBeTruthy();
-    expect(v.passphraseProblem('aaaaaaaaaaaaaaaaaaaa')).toBeTruthy();
-    expect(v.passphraseProblem(v.suggestPassphrase())).toBeNull();
+});
+
+describe('device PIN', () => {
+  it('opens only with the right PIN, on the same device, for the same user', async () => {
+    const vk = c.randomBytes(32);
+    const slot = await v.createPinSlot('u', 1, vk, '482913', FAST);
+    expect(slot.device.extractable).toBe(false);
+    expect(await v.openPinSlot('u', slot, '482913')).toEqual(vk);
+    await expect(v.openPinSlot('u', slot, '482914')).rejects.toThrow(c.DecryptError);
+    await expect(v.openPinSlot('other', slot, '482913')).rejects.toThrow(c.DecryptError);
+    const elsewhere = await v.createPinSlot('u', 1, vk, '482913', FAST);
+    await expect(v.openPinSlot('u', { ...slot, device: elsewhere.device }, '482913')).rejects.toThrow(c.DecryptError);
+  });
+  it('refuses PINs that are easy to guess', () => {
+    for (const bad of ['12345', '000000', '123456', '987654', 'abcdef']) expect(v.pinProblem(bad)).toBeTruthy();
+    expect(v.pinProblem('482913')).toBeNull();
   });
 });
 

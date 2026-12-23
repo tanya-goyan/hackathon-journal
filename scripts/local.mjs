@@ -1,7 +1,11 @@
 /**
- * Runs the whole app on this machine: Firebase emulators plus the built site on one
- * port, using the same security headers as production (read from firebase.json).
- * Emulator traffic is proxied, so only port 5173 needs to be reachable.
+ * Serves the built site on one port, using the same security headers as production
+ * (read from firebase.json).
+ *
+ *   node scripts/local.mjs --live          use the real Firebase project from connect.mjs
+ *
+ * Without --live it also starts Firebase emulators with made-up accounts, for tests and
+ * offline work. Emulator traffic is proxied, so only port 5173 needs to be reachable.
  *
  *   node scripts/local.mjs                 run until Ctrl+C
  *   node scripts/local.mjs --exec "cmd"    run a command against it, then stop
@@ -15,6 +19,8 @@ import { extname, join, normalize } from 'node:path';
 const PORT = 5173;
 const PROJECT = 'demo-haven';
 const DATA = '.emulator-data';
+const live = process.argv.includes('--live');
+const SITE = live ? 'dist-live' : 'dist';
 const cfg = JSON.parse(await readFile('firebase.json', 'utf8'));
 const execAt = process.argv.indexOf('--exec');
 const command = execAt > 0 ? process.argv[execAt + 1] : null;
@@ -60,7 +66,7 @@ const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.soc
 
 const handle = async (req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
-  const port = upstream(path);
+  const port = live ? null : upstream(path);
   if (port) {
     const p = http.request({ host: '127.0.0.1', port, path: req.url, method: req.method, headers: req.headers }, (r) => {
       res.writeHead(r.statusCode, r.headers);
@@ -72,7 +78,7 @@ const handle = async (req, res) => {
     return;
   }
   // Local stand-in for the owner adding someone to the allowlist.
-  if (req.method === 'POST' && path === '/__local/allow') {
+  if (!live && req.method === 'POST' && path === '/__local/allow') {
     const uid = new URL(req.url, 'http://x').searchParams.get('uid') ?? '';
     if (!local(req) || !/^[A-Za-z0-9]{10,64}$/.test(uid)) return res.writeHead(400).end();
     const r = await fetch(
@@ -82,9 +88,9 @@ const handle = async (req, res) => {
     return res.writeHead(r.status).end();
   }
   const clean = path === '/' ? '/index' : path;
-  const file = normalize(join('dist', extname(clean) ? clean : `${clean}.html`));
+  const file = normalize(join(SITE, extname(clean) ? clean : `${clean}.html`));
   try {
-    if (!file.startsWith('dist')) throw new Error();
+    if (!file.startsWith(SITE + '/')) throw new Error();
     const body = await readFile(file);
     res.writeHead(200, { ...headersFor(path), 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(body);
   } catch {
@@ -95,6 +101,17 @@ const server = http.createServer(handle);
 // "localhost" can also mean ::1. Holding both stops a stray local tunnel from taking over the address.
 const server6 = http.createServer(handle);
 server6.on('error', () => console.warn(`  Something else is using [::1]:${PORT}. Close any "ssh -L ${PORT}" running on this machine.`));
+
+if (live) {
+  server6.listen(PORT, '::1');
+  server.on('error', () => {
+    console.error(`Port ${PORT} is already in use. Stop the other copy of Haven first.`);
+    process.exit(1);
+  });
+  await new Promise((ok) => server.listen(PORT, '127.0.0.1', ok));
+  console.log(`\n  Haven is running:  http://localhost:${PORT}\n  Stop with Ctrl+C.\n`);
+  await new Promise(() => {});
+}
 
 const args = ['firebase', 'emulators:start', '--project', PROJECT, '--only', 'auth,firestore,storage,functions'];
 // Keep the journal between runs, but give automated tests a clean slate.

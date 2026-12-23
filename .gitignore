@@ -8,3 +8,7 @@ test-results/
 playwright-report/
 .firebase/
 .emulator-data/
+dist-live/
+.live/
+invited.txt
+.firebaserc

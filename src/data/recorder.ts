@@ -2,10 +2,16 @@
 import { randomId, type Bytes } from '../crypto/core';
 import type { Transcript } from '../domain/entry';
 import type { Journal } from './journal';
+import { FREE_PLAN } from './mediaStore';
 
-const FORMATS = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
+const FORMATS = {
+  audio: ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'],
+  video: ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm'],
+};
+/** Low enough that a few minutes of video still fits the free plan's file limit. */
+const VIDEO_BITS = FREE_PLAN ? 600_000 : 1_500_000;
 const SLICE_MS = 3000;
-export const MAX_SECONDS = 60 * 60;
+export const MAX_SECONDS = { audio: 60 * 60, video: FREE_PLAN ? 4 * 60 : 15 * 60 };
 
 interface Recognition extends EventTarget {
   lang: string;
@@ -57,11 +63,26 @@ export class Recorder {
     private media: MediaRecorder,
   ) {}
 
-  /** Asks for the microphone and starts. Throws NotAllowedError when refused. */
-  static async start(journal: Journal, entryId: string, mode: 'none' | 'device' | 'browser'): Promise<Recorder> {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const mimeType = FORMATS.find((f) => MediaRecorder.isTypeSupported(f));
-    const r = new Recorder(journal, stream, new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32_000 }));
+  /** Asks for the devices. Throws NotAllowedError when refused. */
+  static openDevices = (kind: 'audio' | 'video', facing: 'user' | 'environment' = 'user') =>
+    navigator.mediaDevices.getUserMedia({
+      audio: true,
+      video: kind === 'video' && { facingMode: { ideal: facing }, width: { ideal: 960 }, height: { ideal: 540 } },
+    });
+
+  static async start(
+    journal: Journal,
+    entryId: string,
+    kind: 'audio' | 'video',
+    stream: MediaStream,
+    mode: 'none' | 'device' | 'browser',
+  ): Promise<Recorder> {
+    const mimeType = FORMATS[kind].find((f) => MediaRecorder.isTypeSupported(f));
+    const r = new Recorder(
+      journal,
+      stream,
+      new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32_000, videoBitsPerSecond: kind === 'video' ? VIDEO_BITS : undefined }),
+    );
     r.media.ondataavailable = (e) => {
       if (!e.data.size) return;
       const n = r.slices++;
@@ -70,9 +91,9 @@ export class Recorder {
         .catch((err) => r.onFail(err?.name === 'QuotaExceededError' ? 'storage-full' : 'local-save-failed'));
     };
     // Unplugged microphone, or the browser took it away: keep what we have.
-    stream.getAudioTracks()[0].onended = () => r.onStop();
+    for (const t of stream.getTracks()) t.onended = () => r.onStop();
     r.media.onerror = () => r.onStop();
-    await journal.startRecording(r.id, { startedAt: Date.now(), mime: r.media.mimeType, entryId });
+    await journal.startRecording(r.id, { kind, startedAt: Date.now(), mime: r.media.mimeType, entryId });
     r.media.start(SLICE_MS);
     r.since = performance.now();
     if (mode !== 'none') r.listen(mode);
@@ -132,7 +153,8 @@ export class Recorder {
     }
   }
 
-  private async end() {
+  /** Stops and saves the last slice, so the take can be kept or discarded. */
+  async end() {
     const s = this.recognition;
     this.recognition = null;
     s?.stop();
@@ -143,7 +165,10 @@ export class Recorder {
         this.media.stop();
       });
     }
-    this.stream.getTracks().forEach((t) => t.stop());
+    this.stream.getTracks().forEach((t) => {
+      t.onended = null;
+      t.stop();
+    });
     await this.writes;
   }
 

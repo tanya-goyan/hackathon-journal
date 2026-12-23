@@ -5,7 +5,22 @@ import type { Entry } from '../domain/entry';
 import type { Journal } from './journal';
 
 const SPLIT_ABOVE = 200 * 1024 * 1024;
-const EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'audio/mp4': 'm4a', 'audio/webm': 'webm' };
+const EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/mpeg': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/aac': 'aac',
+  'audio/flac': 'flac',
+  'audio/webm': 'webm',
+  'video/mp4': 'mp4',
+  'video/webm': 'webm',
+  'video/quicktime': 'mov',
+  'video/ogg': 'ogv',
+};
 
 const safe = (s: string) => s.replace(/[^\p{L}\p{N} -]/gu, '').trim().slice(0, 60) || 'entry';
 
@@ -15,7 +30,7 @@ function markdown(e: Entry, names: string[], files: string[]): string {
   lines.push('', e.body, '');
   e.media.forEach((m, i) => {
     if (!files[i]) lines.push(`_Missing ${m.kind}_`);
-    else lines.push(m.kind === 'photo' ? `![${m.caption}](../${files[i]})` : `[Recording](../${files[i]})`);
+    else lines.push(m.kind === 'photo' ? `![${m.caption}](../${files[i]})` : `[${m.kind === 'video' ? 'Video' : 'Recording'}](../${files[i]})${m.caption && ` ${m.caption}`}`);
     if (m.transcript?.text) lines.push('', `> ${m.transcript.text.replace(/\n/g, '\n> ')}`);
     lines.push('');
   });

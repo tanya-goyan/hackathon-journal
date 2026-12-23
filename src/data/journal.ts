@@ -16,7 +16,6 @@ import {
   type DocumentData,
   type DocumentSnapshot,
 } from 'firebase/firestore';
-import { deleteObject, getBytes, getMetadata, listAll, ref, uploadBytesResumable } from 'firebase/storage';
 import {
   concat,
   docAad,
@@ -50,9 +49,10 @@ import {
   type Settings,
 } from '../domain/entry';
 import { isoDate, milestone, streakOf } from '../domain/streak';
-import { db, errorCode, fb, storage, toVault, unfb, userDoc, type Vault } from './cloud';
+import { db, errorCode, fb, toVault, unfb, userDoc, type Vault } from './cloud';
 import { preparePhoto } from './jpeg';
 import type { LocalStore } from './local';
+import { mediaStore } from './mediaStore';
 
 const DAY = 86_400_000;
 const TRASH_DAYS = 30;
@@ -90,6 +90,7 @@ export interface Status {
   unreadable: number;
 }
 export interface RecordingInfo {
+  kind: 'audio' | 'video';
   startedAt: number;
   mime: string;
   entryId: string;
@@ -349,6 +350,14 @@ export class Journal {
     this.put(`journalCollections/${id}`, null);
   }
 
+  /** Where the latest version of an entry is, in the user's words. */
+  saved(id: string): string {
+    const p = this.pending.get(`entries/${id}`);
+    if (!p) return this.known.has(`entries/${id}`) ? 'Saved' : '';
+    if (p.blocked) return 'Not backed up';
+    return !p.saved ? 'Saving' : this.status.online ? 'Saved here · syncing' : 'Saved on this device';
+  }
+
   /** "Delete now": writes the empty marker and removes the media. */
   purge(id: string) {
     const path = `entries/${id}`;
@@ -376,7 +385,10 @@ export class Journal {
         );
         if (this.pending.get(path) !== p) continue;
         await this.store.put('outbox', { path, kv, ct });
-        if (p.seq === seq) p.saved = true;
+        if (p.seq === seq) {
+          p.saved = true;
+          this.changed();
+        }
       } catch (e) {
         this.changed({ error: (e as Error).name === 'QuotaExceededError' ? 'storage-full' : 'local-save-failed' });
       }
@@ -494,6 +506,22 @@ export class Journal {
     this.changed();
   }
 
+  /** Throws away unsent edits and goes back to the last synced version. */
+  async discardPending() {
+    if (this.flushing) return false;
+    for (const path of [...this.pending.keys()]) {
+      this.pending.delete(path);
+      await this.store.del('outbox', path);
+      this.show(path, this.known.get(path)?.payload ?? (path === SETTINGS ? DEFAULT_SETTINGS : null));
+    }
+    this.changed({ error: null });
+    return true;
+  }
+
+  /** Bytes of media in the cloud copy. Text is tiny by comparison. */
+  mediaBytes = () =>
+    [...this.entries.values()].reduce((n, e) => n + e.media.reduce((k, m) => k + m.byteLength + (m.thumb?.byteLength ?? 0), 0), 0);
+
   /** Lets a refused change try again, for example after the user fixed the cause. */
   retryNow() {
     for (const p of this.pending.values()) p.blocked = undefined;
@@ -504,23 +532,12 @@ export class Journal {
 
   /* ---------- media ---------- */
 
-  private mediaRef = (mediaId: string, name = '') => ref(storage, `users/${this.uid}/media/${mediaId}${name && '/' + name}`);
-
   /** Every part must exist before the entry that points to it is written. */
   private async uploadMedia(list: Media[]) {
     for (const m of list) {
       for (const part of await this.store.under('parts', m.mediaId)) {
         if (part.sent) continue;
-        const at = this.mediaRef(m.mediaId, part.name);
-        try {
-          await uploadBytesResumable(at, part.ct, { contentType: 'application/octet-stream' });
-        } catch (e) {
-          // Refused because it is already there from an earlier attempt? Then it is done.
-          if (errorCode(e) !== 'unauthorized') throw e;
-          await getMetadata(at).catch(() => {
-            throw e;
-          });
-        }
+        await mediaStore.put(this.uid, m.mediaId, part.name, part.ct);
         await this.store.put('parts', { ...part, sent: true });
       }
     }
@@ -556,6 +573,16 @@ export class Journal {
     });
   }
 
+  /** Adds an audio or video file from the device exactly as it is. */
+  async addClip(id: string, kind: 'audio' | 'video', file: Blob, seconds: number) {
+    const data = new Uint8Array(await file.arrayBuffer());
+    const mediaId = randomId();
+    const key = randomBytes(32);
+    const parts = await this.storeMedia(mediaId, key, 'full', data);
+    const mime = file.type || (kind === 'audio' ? 'audio/mpeg' : 'video/mp4');
+    this.attach(id, { mediaId, kind, key: toB64(key), mime, parts, byteLength: data.length, caption: '', duration: seconds });
+  }
+
   private attach(id: string, m: Media) {
     const e = this.entries.get(id);
     if (e) this.edit(id, { media: [...e.media, m] });
@@ -581,7 +608,7 @@ export class Journal {
     const parts: Bytes[] = [];
     for (let i = 0; i < partCount(size); i++) {
       const name = partName(variant, i);
-      parts.push(local.get(name) ?? (new Uint8Array(await getBytes(this.mediaRef(m.mediaId, name))) as Bytes));
+      parts.push(local.get(name) ?? (await mediaStore.get(this.uid, m.mediaId, name)));
     }
     return openMedia(fromB64(m.key), this.uid, m.mediaId, variant, parts, size);
   }
@@ -589,7 +616,7 @@ export class Journal {
   private async dropMedia(mediaId: string) {
     await this.store.delUnder('parts', mediaId);
     try {
-      for (const f of (await listAll(this.mediaRef(mediaId))).items) await deleteObject(f);
+      await mediaStore.remove(this.uid, mediaId);
     } catch {
       // Orphan cleanup removes anything left behind.
     }
@@ -600,13 +627,9 @@ export class Journal {
     const last = (await this.store.getMeta<number>('cleaned')) ?? 0;
     if (Date.now() - last < DAY || this.broken.size || this.status.rotating) return;
     const used = new Set([...this.entries.values()].flatMap((e) => e.media.map((m) => m.mediaId)));
-    const all = await listAll(ref(storage, `users/${this.uid}/media`));
-    for (const folder of all.prefixes) {
-      if (used.has(folder.name)) continue;
-      for (const f of (await listAll(folder)).items) {
-        if (this.closed || this.broken.size) return;
-        if (Date.parse((await getMetadata(f)).timeCreated) < Date.now() - TRASH_DAYS * DAY) await deleteObject(f);
-      }
+    for (const id of await mediaStore.old(this.uid, Date.now() - TRASH_DAYS * DAY)) {
+      if (this.closed || this.broken.size) return;
+      if (!used.has(id)) await mediaStore.remove(this.uid, id);
     }
     await this.store.setMeta('cleaned', Date.now());
   }
@@ -648,7 +671,15 @@ export class Journal {
     const key = randomBytes(32);
     const parts = await this.storeMedia(mediaId, key, 'full', data);
     this.attach(id, {
-      mediaId, kind: 'audio', key: toB64(key), mime: info.mime, parts, byteLength: data.length, caption: '', duration: seconds, transcript,
+      mediaId,
+      kind: info.kind,
+      key: toB64(key),
+      mime: info.mime,
+      parts,
+      byteLength: data.length,
+      caption: '',
+      duration: seconds,
+      transcript,
     });
     await this.save();
     await this.discardRecording(rec);

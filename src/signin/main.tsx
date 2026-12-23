@@ -1,85 +1,90 @@
 /** Sign-in page. The only page allowed to load Google's scripts (plan section 3). */
 import { browserPopupRedirectResolver, GoogleAuthProvider, onAuthStateChanged, signInWithCredential, signInWithPopup } from 'firebase/auth';
-import { StrictMode, useEffect, useState, type FormEvent } from 'react';
+import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../app/app.css';
 import { auth, LOCAL } from '../shared/firebase';
-import { Gate, savedTheme } from '../shared/gate';
+import { Gate, GoogleLogo, savedTheme } from '../shared/gate';
 
 /** Set when the app needs a fresh sign-in before deleting the account. */
 const deleting = new URLSearchParams(location.search).get('next') === 'delete';
 const go = () => location.replace(deleting ? '/app#delete' : '/app');
 
+const MESSAGES: Record<string, string> = {
+  'auth/popup-closed-by-user': 'The Google window was closed before sign-in finished.',
+  'auth/cancelled-popup-request': 'The Google window was closed before sign-in finished.',
+  'auth/popup-blocked': 'Your browser blocked the Google window. Allow pop-ups for this page, then try again.',
+  'auth/unauthorized-domain': 'This address isn’t allowed yet. Add it in Firebase under Authentication, Settings, Authorized domains.',
+  'auth/operation-not-allowed': 'Google sign-in isn’t turned on in Firebase yet.',
+  'auth/network-request-failed': 'No connection. Check your internet and try again.',
+};
+
+async function signIn() {
+  if (LOCAL) {
+    // Automated tests only. Emulators can't show Google's real window, so this uses a made-up account.
+    const email = localStorage.getItem('test-email') ?? 'you@example.com';
+    return signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({ sub: email, email, email_verified: true })));
+  }
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return signInWithPopup(auth, provider, browserPopupRedirectResolver);
+}
+
 function SignIn() {
   const [error, setError] = useState('');
-  const [email, setEmail] = useState('ann');
   const [busy, setBusy] = useState(false);
+  const [returning, setReturning] = useState(false);
 
   useEffect(() => onAuthStateChanged(auth, (u) => void (u && !deleting && go())), []);
 
-  async function run(fn: () => Promise<unknown>) {
+  const google = async () => {
     setBusy(true);
     setError('');
     try {
-      await fn();
+      await signIn();
       go();
-    } catch {
-      setError('Sign-in did not finish. Please try again.');
+    } catch (e) {
+      const code = (e as { code?: string }).code ?? 'unknown';
+      setError(MESSAGES[code] ?? `Sign-in didn’t finish (${code}). Please try again.`);
       setBusy(false);
     }
-  }
-  const google = () => {
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    void run(() => signInWithPopup(auth, provider, browserPopupRedirectResolver));
   };
-  // The Auth emulator accepts made-up Google accounts. This path is not in production builds.
-  const test = (e: FormEvent) => {
-    e.preventDefault();
-    const name = email.trim().toLowerCase();
-    const address = name.includes('@') ? name : `${name.replace(/\s+/g, '.')}@example.com`;
-    const token = JSON.stringify({ sub: address, email: address, email_verified: true });
-    void run(() => signInWithCredential(auth, GoogleAuthProvider.credential(token)));
-  };
+
+  const copy = deleting
+    ? { kicker: 'Haven · Account', title: 'Confirm it’s you.', text: 'Sign in again to continue deleting your account.' }
+    : returning
+      ? {
+          kicker: 'Haven · New device',
+          title: 'Bring your journal with you.',
+          text: 'Choose the Google account you used before. You’ll unlock your journal separately.',
+        }
+      : {
+          kicker: 'Haven',
+          title: 'A little space for yourself.',
+          text: 'Write a few lines, take a photo or record a thought. Start by choosing your Google account.',
+        };
 
   return (
     <div className="app" data-skin="garden" data-theme={savedTheme()}>
       <main className="view">
-        <Gate
-          kicker="Haven"
-          art="plant"
-          title={deleting ? 'Confirm it’s you.' : 'A little space for yourself.'}
-          text={
-            deleting
-              ? 'Sign in again to continue deleting your account.'
-              : 'Write a few lines, add a photo or record a thought. Sign in to find your journal. Your unlock method opens it.'
-          }
-        >
-          {LOCAL ? (
-            <form onSubmit={test} className="col">
-              <label className="lab" htmlFor="email">
-                Test account: type any name (real Google sign-in comes later)
-              </label>
-              <div className="field">
-                <input id="email" type="text" autoComplete="off" required value={email} onChange={(e) => setEmail(e.target.value)} />
-              </div>
-              <button className="btn pri" disabled={busy}>
-                Continue with test account
-              </button>
-            </form>
-          ) : (
-            <button className="btn google" disabled={busy} onClick={google}>
-              Continue with Google
-            </button>
-          )}
-          {deleting && (
+        <Gate {...copy} art={returning ? 'device' : 'plant'}>
+          <button className="btn google" disabled={busy} onClick={() => void google()}>
+            <GoogleLogo />
+            Continue with Google
+          </button>
+          {deleting ? (
             <a className="btn ghost" href="/app">
               Cancel
             </a>
+          ) : (
+            <button className="btn ghost" onClick={() => setReturning(!returning)}>
+              {returning ? 'Start a new journal' : 'I already have a journal'}
+            </button>
           )}
           <p className="err" role="alert">
             {error}
           </p>
+          {LOCAL && <p className="fine">Offline test build. It signs in a made-up account.</p>}
         </Gate>
       </main>
     </div>

@@ -1,20 +1,28 @@
 # Haven
 
-A private journal for text, voice and photos. Everything is encrypted on the device before it reaches Firebase. The design is in [implementation.md](implementation.md).
+A private journal for text, voice, video and photos. Everything is encrypted on your device before it reaches Firebase. The original design is in [implementation.md](implementation.md). See [what changed](#what-changed-from-the-plan) for where the app differs.
 
 ## Run it on your Cloudtop with Jetski
 
-It runs on Firebase emulators with made-up accounts. You don't need a Firebase project, a Google login for the app, or any keys.
+There are two ways to run it:
 
-### 1. Ask Jetski to set it up
+| | Real project | Offline |
+| --- | --- | --- |
+| Sign-in | Your Google account | A made-up account |
+| Data | The team's Firebase project | Only on your Cloudtop |
+| You need | Access to the Firebase project and an invite | Nothing |
+| Command | `npm start` | `npm run start:offline` |
+
+### 1. Set it up
 
 Open Jetski on your Cloudtop and paste this:
 
 ```text
 Clone https://github.com/tanya-goyan/hackathon-journal into ~/Projects/hackathon-journal and follow its README to run it on this Cloudtop.
 Install npm and openjdk-21-jre-headless with apt if they are missing. Run npm install in the project folder and in functions/.
-Then start it with npm start as a background task that keeps running, check that http://localhost:5173/app returns 200, and tell me when I can open it.
-Don't push anything to GitHub.
+Ask me whether I want the real project or offline mode. For the real project, tell me when to run "npx firebase login", and ask me for the project ID.
+Start the app as a background task that keeps running, check that http://localhost:5173/app returns 200, and tell me when I can open it.
+Don't push anything to GitHub and don't deploy anything.
 ```
 
 Approve the commands it asks to run outside the sandbox. The first install takes several minutes.
@@ -28,7 +36,20 @@ git clone https://github.com/tanya-goyan/hackathon-journal ~/Projects/hackathon-
 cd ~/Projects/hackathon-journal
 npm install
 npm --prefix functions install
+```
+
+Real project:
+
+```bash
+npx firebase login --no-localhost   # use the account that can see the project
+npm run connect -- PROJECT_ID       # fetches the app settings, changes nothing in Firebase
 npm start
+```
+
+Offline:
+
+```bash
+npm run start:offline
 ```
 
 Wait for `Haven is running`, and leave that terminal open.
@@ -46,83 +67,80 @@ Then open http://localhost:5173 on the laptop.
 
 **Browser inside the Cloudtop (remote desktop):** just open http://localhost:5173. No tunnel needed.
 
-Always use the `localhost` address. Browsers only allow encryption and passkeys on `localhost` or HTTPS, so the Cloudtop's own name won't work.
+Always use the `localhost` address. Browsers only allow encryption on `localhost` or HTTPS.
 
 ### 3. First time in
 
-1. Click **Continue with test account**. Any name or email works. Use the same one to get back to the same journal.
-2. Click **Create a passkey** and approve it twice: once to create it, once to check it works.
-3. Start writing.
-
-If the passkey doesn't work in your browser, click **Passkey not working? Use a passphrase**. After the first time, you only unlock.
-
-**Add a backup** is optional and appears after your first entry. Without it, losing your passkey or passphrase means the journal can't be opened. The plan asks for the recovery code during setup, but it was moved here to keep the start simple.
-
-Your data stays on your own Cloudtop. It is not shared with other collaborators. Stopping with Ctrl+C keeps it in `.emulator-data/` for next time.
+1. **Continue with Google.**
+2. **Create a 6-digit PIN**, then repeat it. It unlocks Haven on this device only.
+3. **Save your recovery code**, then pick the two groups it asks for. You need it on every new device, and if you forget your PIN. If you lose it and your PIN, nobody can open your journal.
 
 ### If something goes wrong
 
 | What you see | What to do |
 | --- | --- |
 | "This site can't be reached" on your laptop | Start the `ssh -L` command on the laptop and keep it open |
-| The page never loads on the Cloudtop | Close any `ssh -L 5173...` you started on the Cloudtop itself |
-| "Port taken" or "address already in use" | The app or its tests are already running. Stop the other one first |
-| Firestore emulator exits with code 1 | Install Java 21. It does not start on Java 24 or newer. If Java 21 is somewhere unusual, set `HAVEN_JAVA_HOME` |
-| `npm: command not found` | `sudo apt install -y npm` |
-
-### Changing the code with Jetski
-
-Ask for the change, then ask Jetski to stop the app, run `npm run test:all`, and start it again. Work on a branch and open a pull request.
+| `Address already in use` from `ssh` | You ran it on the Cloudtop, or an old tunnel is still open. Close it and run it on the laptop |
+| "Port 5173 is already in use" | The app or its tests are already running. Stop the other one first |
+| "This address isn't allowed yet" | In Firebase, add `localhost` under Authentication, Settings, Authorized domains |
+| "Google sign-in isn't turned on" | In Firebase, enable Google under Authentication, Sign-in method |
+| "Haven is invite-only for now" | Ask the project owner to add your email. See below |
+| Firestore emulator exits with code 1 | Install Java 21. It does not start on Java 24 or newer |
 
 ## Try each flow
 
 | Flow | Steps | What you should see |
 | --- | --- | --- |
-| Set up | Continue with the test account, then create a passkey or passphrase | An empty journal |
-| Backup | After your first entry, **Add a backup**, unlock, save the code, type groups 2 and 5 | "Recovery code saved" |
 | Write | **Write**, add text, **Done** | The entry under Today |
-| Accidental tap | **Write**, then **Done** with nothing typed | Nothing is saved |
+| Undo | In an entry, type, then **Undo** and **Redo** | Text, photos and clips come and go |
 | Streak | Add entries for the last 4 days by changing the date, then one for today | A flower and "5 days in a row" |
-| Calendar | Open the calendar and click a past day | That day's entries and **New journal** |
+| Calendar | Open the calendar, click a past day, or click the month name for the year | That day's entries |
 | Search | Search for a word from an entry, caption or transcript | The matching entries |
-| Photo | **Photo**, choose a JPEG, PNG or WebP | The photo with a caption box |
-| Voice | **Voice**, **Record only**, **Stop and keep** | A player and **Add transcript** |
-| Crash recovery | Record for 10 seconds, reload the page, unlock | "Recovered recording" |
-| Lock | Menu, **Lock now**, then unlock | Nothing readable until you unlock |
-| Second device | Open an Incognito window with the same email and passphrase | The same entries |
-| Conflict | In both windows open the same entry. Set one offline in DevTools, edit both, go online | "Two versions" |
-| Recovery code | After adding a backup, reload, **Use a recovery code** | It asks for a new way in, and the old code stops working |
+| Photo, video, voice | Use the buttons at the bottom of an entry. Record, or choose a file | The file with a caption box |
+| Crash recovery | Record for 10 seconds, reload, enter your PIN | "Recovered recording" |
+| Wrong PIN | Enter a wrong PIN 10 times | The PIN is removed and only recovery works |
+| Forgot PIN | **Forgot PIN?**, **Use a recovery code** | A new PIN and a new code. The old code stops working |
+| Second device | Open an Incognito window with the same account and the recovery code | The same entries |
+| Conflict | Open the same entry in both windows. Set one offline in DevTools, edit both, go online | "Two versions" |
 | Export | Settings, **Export** | A ZIP you can open without the app |
-| New key | Settings, **Privacy & unlock**, **Change the vault key** | The old passphrase stops working |
-| Delete | Settings, **Delete account**, type DELETE | Back at sign-in with nothing left |
-
-On the Cloudtop, the emulator dashboard at http://localhost:4000 shows what the server stores. Entries should be unreadable bytes.
 
 ## Automated tests
 
-Stop `npm start` first, because the last two use the same ports.
+Stop the app first, because the last two use the same ports. These always use emulators, never the real project.
 
 ```bash
-npm test             # encryption, recovery code, streak table, merging
+npm test             # encryption, PIN, recovery code, streaks, merging
 npm run test:rules   # Firestore and Storage rules
 npm run test:e2e     # the flows above, in Chrome
 ```
 
-## Deploying
+## For the project owner
 
-Not done yet. A real project needs the Blaze plan, Google sign-in turned on, and these steps:
+Put the Google email of each person who may create a journal in `invited.txt`, one per line, then upload the rules:
 
-1. Copy `.env.example` to `.env.production.local` and fill it in. `VITE_APP_HOST` must be the final domain, because passkeys only work on the domain they were made on.
-2. Put that domain in `storage.cors.json` and apply it to the bucket.
-3. Check the hosts in the `firebase.json` security headers against real traffic.
-4. `npm run build`, then `firebase deploy`.
-5. Add each person by creating an empty document `allowedUsers/{uid}`. They see their ID after setup.
+```bash
+npm run connect -- PROJECT_ID --deploy
+```
+
+`invited.txt` is not committed, because this repository is public. Deploying replaces the project's Firestore rules.
+
+**Free plan.** Without billing, encrypted files go into Firestore: about 1 GB in total, 20 MB per file, 4 minutes per video. Deleting an account is not available, because it needs a Cloud Function.
+
+**With billing (Blaze).** Set up Cloud Storage, remove `VITE_MEDIA_STORE` from `.env.live.local`, and deploy `storage.rules` and `functions/`.
+
+There is no public website yet. Before one, choose the final domain: passkeys only work on the domain they were made on.
+
+## What changed from the plan
+
+- **PIN instead of passkey for daily unlock,** to match the current mock. Passkeys are now an optional way to recover. The PIN never leaves the device. It is weaker than a passkey if someone copies the browser's files, because six digits can be guessed.
+- **Video was added.** The plan left it out.
+- **Invites by email,** as well as by account ID.
+- **Files can live in Firestore** on the free plan.
 
 ## Not built or not checked
 
-- Tested only in desktop Chrome with a simulated passkey and microphone. Real iPhone, Android, Safari, Firefox and Windows Hello checks are milestone 0 in the plan.
-- Speech-to-text has not been tested with a real voice.
-- App Check, staging, CI, backups, email login and an outside security review.
-- Encryption runs on the main thread, not in a worker. Search is not measured at 10,000 entries.
-- Auto-lock saves the draft but does not warn first.
-- From the mock: video (out of scope in the plan), undo and redo buttons, growth music, the year view, and the other four designs.
+- "Use a trusted device" from the mock, where one device approves another.
+- "Keep all media offline" and "Temporary files" from the mock.
+- Phones, Safari and Firefox. Tested only in desktop Chrome, with a simulated camera, microphone and passkey.
+- Speech-to-text with a real voice.
+- App Check, CI, backups and an outside security review.

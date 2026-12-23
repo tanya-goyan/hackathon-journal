@@ -4,7 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "start": "npm run build:local && node scripts/local.mjs",
+    "start": "vite build --mode live --outDir dist-live && node scripts/local.mjs --live",
+    "start:offline": "npm run build:local && node scripts/local.mjs",
+    "connect": "node scripts/connect.mjs",
     "build": "tsc --noEmit && vite build",
     "build:local": "vite build --mode emulator",
     "typecheck": "tsc --noEmit",
@@ -14,7 +16,6 @@
     "test:all": "npm run typecheck && npm test && npm run test:rules && npm run test:e2e"
   },
   "dependencies": {
-    "@scure/bip39": "^1.6.0",
     "fflate": "^0.8.0",
     "firebase": "^11.9.1",
     "hash-wasm": "^4.12.0",

@@ -53,7 +53,11 @@ async function setup(uid = 'ann') {
 beforeAll(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-haven',
-    firestore: { host: '127.0.0.1', port: 8080, rules: readFileSync('firestore.rules', 'utf8') },
+    firestore: {
+      host: '127.0.0.1',
+      port: 8080,
+      rules: readFileSync('firestore.rules', 'utf8').replace('[/* invited.txt */]', "['friend@example.com']"),
+    },
     storage: { host: '127.0.0.1', port: 9199, rules: readFileSync('storage.rules', 'utf8') },
   });
 });
@@ -73,6 +77,12 @@ describe('vault', () => {
     await assertFails(setDoc(doc(env.unauthenticatedContext().firestore() as unknown as Firestore, 'users/ann'), vault()));
     await assertFails(setDoc(doc(db('ann'), 'users/ann'), vault({ extra: 1 })));
     await assertSucceeds(setDoc(doc(db('ann'), 'users/ann'), vault()));
+  });
+  it('invites by verified email', async () => {
+    const mail = (email: string, verified = true) => ({ email, email_verified: verified, firebase: { sign_in_provider: verified ? 'google.com' : 'password' } }) as never;
+    await assertFails(setDoc(doc(db('eve', mail('eve@example.com')), 'users/eve'), vault()));
+    await assertFails(setDoc(doc(db('fay', mail('friend@example.com', false)), 'users/fay'), vault()));
+    await assertSucceeds(setDoc(doc(db('fay', mail('friend@example.com')), 'users/fay'), vault()));
   });
   it('cannot be created while a deletion is recorded', async () => {
     await allow('ann');
@@ -181,5 +191,25 @@ describe('media', () => {
     await assertFails(uploadBytes(file('ann', `users/ann/media/${id}/full-0`), data, { contentType: 'image/jpeg' }));
     await assertFails(uploadBytes(file('ann', `users/ann/media/${id}/full-0`), new Uint8Array(100), type));
     await assertFails(uploadBytes(file('ann', `users/ann/media/${id}/full-0`), new Uint8Array(4194321), type));
+  });
+});
+
+describe('media pieces in Firestore (free plan)', () => {
+  const id = 'abcdefghijklmnopqrstuv_full-0_0';
+  const piece = (o = {}) => ({ v: 1, i: 0, count: 1, ct: bytes(921600), createdAt: serverTimestamp(), ...o });
+  it('needs a vault, the owner and a valid shape, and is never replaced', async () => {
+    await assertFails(setDoc(doc(db('ann'), `users/ann/media/${id}`), piece()));
+    const d = await setup();
+    const at = doc(d, `users/ann/media/${id}`);
+    await assertFails(setDoc(at, piece({ ct: bytes(921601) })));
+    await assertFails(setDoc(at, piece({ i: 1 })));
+    await assertFails(setDoc(at, piece({ count: 6 })));
+    await assertFails(setDoc(at, piece({ name: 'beach.jpg' })));
+    await assertFails(setDoc(doc(d, 'users/ann/media/short'), piece()));
+    await assertSucceeds(setDoc(at, piece()));
+    await assertFails(setDoc(at, piece()));
+    await assertFails(getDoc(doc(db('bob'), `users/ann/media/${id}`)));
+    await assertFails(deleteDoc(doc(db('bob'), `users/ann/media/${id}`)));
+    await assertSucceeds(deleteDoc(at));
   });
 });

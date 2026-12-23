@@ -114,8 +114,14 @@ export function Motif({ type }: { type: 'lock' | 'plant' | 'device' }) {
         </>
       )}
       <g transform={place}>
-        <PlantShape n={{ lock: 5, device: 10, plant: 18 }[type]} w={260} h={270} />
+        <PlantShape n={{ lock: 5, device: 10, plant: 20 }[type]} w={260} h={270} />
       </g>
+      {type === 'plant' && <path d="M77 229Q162 208 242 229" stroke="var(--line)" fill="none" />}
+      <path
+        fill="var(--accent)"
+        opacity=".6"
+        d="M74 94q0 10 9 10-9 0-9 10 0-10-9-10 9 0 9-10M246 183q0 8 8 8-8 0-8 8 0-8-8-8 8 0 8-8"
+      />
     </svg>
   );
 }

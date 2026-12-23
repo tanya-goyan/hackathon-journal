@@ -5,7 +5,6 @@
  * or removing a method never touches the entries.
  */
 import { argon2id } from 'hash-wasm';
-import { wordlist } from '@scure/bip39/wordlists/english';
 import {
   concat,
   deriveKey,
@@ -184,19 +183,43 @@ export async function decodeRecovery(input: string): Promise<Bytes | null> {
   return (await checksum(raw)) === s.slice(26) ? raw : null;
 }
 
-/* ---------- passphrase ---------- */
+/* ---------- device PIN ---------- */
 
-export function suggestPassphrase(words = 6): string {
-  // 2048 words divide 65536 evenly, so the modulo has no bias.
-  return Array.from(crypto.getRandomValues(new Uint16Array(words)), (n) => wordlist[n % 2048]).join(' ');
+/**
+ * A PIN is short, so it never leaves this device and never protects anything on its
+ * own. The vault key is wrapped twice: by a key from the PIN, then by a random device
+ * key the browser will not export. Someone with only the server's data has nothing to
+ * guess against. Someone who copies this browser's files could still try every PIN.
+ */
+export interface PinSlot {
+  kv: number;
+  salt: Bytes;
+  kdf: Kdf;
+  device: CryptoKey;
+  ct: Bytes;
+  /** Wrong tries in a row. */
+  misses: number;
+}
+export const MAX_PIN_TRIES = 10;
+
+const pinAad = (uid: string, kv: number) => `journal/v1/pin|${uid}|${kv}`;
+const pinKey = (pin: string, salt: Bytes, kdf: Kdf) => slotKey('passphrase', utf8(`pin:${pin}`), salt, kdf);
+
+export async function createPinSlot(uid: string, kv: number, vk: Bytes, pin: string, kdf = DEFAULT_KDF): Promise<PinSlot> {
+  const salt = randomBytes(32);
+  const device = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const inner = await seal(await pinKey(pin, salt, kdf), vk, pinAad(uid, kv));
+  return { kv, salt, kdf, device, ct: await seal(device, inner, pinAad(uid, kv)), misses: 0 };
 }
 
-export const passphraseSecret = (s: string): Bytes => utf8(s.normalize('NFKC').trim().replace(/\s+/g, ' '));
+export async function openPinSlot(uid: string, s: PinSlot, pin: string): Promise<Bytes> {
+  const inner = await open(s.device, s.ct, pinAad(uid, s.kv));
+  return open(await pinKey(pin, s.salt, s.kdf), inner, pinAad(uid, s.kv));
+}
 
-/** Returns a problem to show the user, or null when the passphrase is acceptable. */
-export function passphraseProblem(s: string): string | null {
-  const v = s.trim();
-  if (v.length < 16) return 'Use at least 16 characters, or four or more words.';
-  if (new Set(v.toLowerCase()).size < 8) return 'That repeats too much. Try something more varied.';
-  return null;
+/** Returns a problem to show the user, or null when the PIN is acceptable. */
+export function pinProblem(pin: string): string | null {
+  if (!/^\d{6}$/.test(pin)) return 'Use six digits.';
+  const steps = new Set([...pin].slice(1).map((d, i) => Number(d) - Number(pin[i])));
+  return steps.size === 1 && [0, 1, -1].includes([...steps][0]) ? 'That one is too easy to guess. Try another.' : null;
 }

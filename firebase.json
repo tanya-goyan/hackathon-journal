@@ -25,7 +25,7 @@
           },
           {
             "key": "Permissions-Policy",
-            "value": "microphone=(self), camera=(), geolocation=(), publickey-credentials-get=(self), publickey-credentials-create=(self)"
+            "value": "microphone=(self), camera=(self), geolocation=(), publickey-credentials-get=(self), publickey-credentials-create=(self)"
           },
           {
             "key": "Strict-Transport-Security",
@@ -50,7 +50,7 @@
           },
           {
             "key": "Permissions-Policy",
-            "value": "microphone=(self), camera=(), geolocation=(), publickey-credentials-get=(self), publickey-credentials-create=(self)"
+            "value": "microphone=(self), camera=(self), geolocation=(), publickey-credentials-get=(self), publickey-credentials-create=(self)"
           },
           {
             "key": "Strict-Transport-Security",
