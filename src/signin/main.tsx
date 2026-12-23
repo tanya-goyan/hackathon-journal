@@ -12,7 +12,7 @@ const go = () => location.replace(deleting ? '/app#delete' : '/app');
 
 function SignIn() {
   const [error, setError] = useState('');
-  const [email, setEmail] = useState('ann@example.com');
+  const [email, setEmail] = useState('ann');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => onAuthStateChanged(auth, (u) => void (u && !deleting && go())), []);
@@ -36,7 +36,9 @@ function SignIn() {
   // The Auth emulator accepts made-up Google accounts. This path is not in production builds.
   const test = (e: FormEvent) => {
     e.preventDefault();
-    const token = JSON.stringify({ sub: email, email, email_verified: true });
+    const name = email.trim().toLowerCase();
+    const address = name.includes('@') ? name : `${name.replace(/\s+/g, '.')}@example.com`;
+    const token = JSON.stringify({ sub: address, email: address, email_verified: true });
     void run(() => signInWithCredential(auth, GoogleAuthProvider.credential(token)));
   };
 
@@ -56,10 +58,10 @@ function SignIn() {
           {LOCAL ? (
             <form onSubmit={test} className="col">
               <label className="lab" htmlFor="email">
-                Test account (local only, no real Google sign-in)
+                Test account: type any name (real Google sign-in comes later)
               </label>
               <div className="field">
-                <input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+                <input id="email" type="text" autoComplete="off" required value={email} onChange={(e) => setEmail(e.target.value)} />
               </div>
               <button className="btn pri" disabled={busy}>
                 Continue with test account

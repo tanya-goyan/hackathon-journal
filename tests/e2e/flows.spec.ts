@@ -44,18 +44,16 @@ async function saveCode(page: Page): Promise<string> {
   return code;
 }
 
-async function setUp(page: Page, email: string, how: 'passkey' | 'phrase' = 'phrase'): Promise<string> {
+/** Sign in, choose one unlock method, start writing. Nothing else is asked. */
+async function setUp(page: Page, email: string, how: 'passkey' | 'phrase' = 'phrase') {
   await signIn(page, email);
   if (how === 'passkey') await page.getByRole('button', { name: 'Create a passkey' }).click();
   else {
-    await page.getByRole('button', { name: 'Use a passphrase instead' }).click();
+    await page.getByRole('button', { name: /Use a passphrase/ }).click();
     await page.getByLabel('Your passphrase').fill(PHRASE);
     await page.getByRole('button', { name: 'Use this passphrase' }).click();
   }
-  const code = await saveCode(page);
-  await page.getByRole('button', { name: /Allow this account/ }).click();
   await expect(page.getByText('What would you like to remember?')).toBeVisible();
-  return code;
 }
 
 async function unlock(page: Page, phrase = PHRASE) {
@@ -121,6 +119,7 @@ test('passkey setup, lock, unlock, theme and page security', async ({ page }) =>
   await expect(page.locator('.app')).toHaveAttribute('data-theme', 'dark');
   await page.getByRole('button', { name: 'Lock now' }).click();
   await expect(page.getByText('Welcome back.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Use a recovery code' })).toHaveCount(0); // None was made.
   await expect(page.getByText('First note')).toHaveCount(0);
   await page.getByRole('button', { name: 'Unlock with passkey' }).click();
   await expect(page.getByText('First note')).toBeVisible();
@@ -130,10 +129,17 @@ test('passkey setup, lock, unlock, theme and page security', async ({ page }) =>
   expect(bad).toEqual([]);
 });
 
-test('recovery code works once, then fails', async ({ page }) => {
-  const email = newEmail();
-  const code = await setUp(page, email);
+test('optional backup: the recovery code works once, then fails', async ({ page }) => {
+  await setUp(page, newEmail());
+  await expect(page.getByRole('button', { name: 'Add a backup' })).toHaveCount(0); // Nothing to lose yet.
   await write(page, 'Keep me', 'Still here');
+  await page.getByRole('button', { name: 'Add a backup' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Passphrase', { exact: true }).fill(PHRASE);
+  await dialog.getByRole('button', { name: 'Unlock', exact: true }).click();
+  const code = await saveCode(page);
+  await expect(page.getByText('Recovery code saved')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add a backup' })).toHaveCount(0);
   await synced(page);
   await page.reload();
   await page.getByRole('button', { name: 'Use a recovery code' }).click();
@@ -142,7 +148,7 @@ test('recovery code works once, then fails', async ({ page }) => {
   await expect(page.getByText(/typing mistake/)).toBeVisible();
   await page.getByLabel('Recovery code').fill(code);
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await page.getByRole('button', { name: 'Use a passphrase instead' }).click();
+  await page.getByRole('button', { name: /Use a passphrase/ }).click();
   await page.getByRole('button', { name: 'Use this passphrase' }).click();
   const next = await saveCode(page);
   await expect(page.getByText('Keep me')).toBeVisible();
@@ -354,11 +360,10 @@ test('changing the vault key keeps entries and locks out the old passphrase', as
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('Passphrase', { exact: true }).fill(PHRASE);
   await page.getByRole('button', { name: 'Unlock', exact: true }).click();
-  await page.getByRole('button', { name: 'Use a passphrase instead' }).click();
+  await page.getByRole('button', { name: /Use a passphrase/ }).click();
   const fresh = 'copper meadow signal pencil harvest violin';
   await page.getByLabel('Your passphrase').fill(fresh);
   await page.getByRole('button', { name: 'Use this passphrase' }).click();
-  await saveCode(page);
   await expect(page.getByText('Before the change')).toBeVisible();
   await expect(page.getByText(/Moving your journal/)).toHaveCount(0, { timeout: 30_000 });
 

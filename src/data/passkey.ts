@@ -3,28 +3,34 @@ import { randomBytes, toB64, type Bytes } from '../crypto/core';
 import type { Slot } from '../crypto/vault';
 
 export class PasskeyError extends Error {
-  constructor(readonly reason: 'unsupported' | 'cancelled') {
+  /** `detail` is a step and a browser error name, for troubleshooting. Never anything private. */
+  constructor(
+    readonly reason: 'unsupported' | 'cancelled',
+    readonly detail: string,
+  ) {
     super(reason);
   }
 }
 
 const PARAMS = [-7, -257].map((alg) => ({ type: 'public-key' as const, alg }));
 
-async function call<T>(fn: () => Promise<T | null>): Promise<T> {
-  if (!window.PublicKeyCredential) throw new PasskeyError('unsupported');
+async function call<T>(step: 'create' | 'check', fn: () => Promise<T | null>): Promise<T> {
+  if (!window.PublicKeyCredential) throw new PasskeyError('unsupported', 'no-webauthn');
   try {
     const r = await fn();
-    if (!r) throw new PasskeyError('cancelled');
+    if (!r) throw new PasskeyError('cancelled', step);
     return r;
   } catch (e) {
     if (e instanceof PasskeyError) throw e;
-    throw new PasskeyError((e as Error).name === 'NotAllowedError' ? 'cancelled' : 'unsupported');
+    const { name } = e as Error;
+    throw new PasskeyError(name === 'NotAllowedError' ? 'cancelled' : 'unsupported', `${step}: ${name}`);
   }
 }
 
 /** Asks for one of these passkeys. Returns its id and secret. */
 export async function usePasskey(options: { id: Bytes; salt: Bytes }[]): Promise<{ id: Bytes; secret: Bytes }> {
   const cred = await call(
+    'check',
     () =>
       navigator.credentials.get({
         publicKey: {
@@ -37,7 +43,7 @@ export async function usePasskey(options: { id: Bytes; salt: Bytes }[]): Promise
       }) as Promise<PublicKeyCredential | null>,
   );
   const out = cred.getClientExtensionResults().prf?.results?.first;
-  if (!out) throw new PasskeyError('unsupported');
+  if (!out) throw new PasskeyError('unsupported', 'no-prf');
   const view = ArrayBuffer.isView(out) ? new Uint8Array(out.buffer, out.byteOffset, out.byteLength) : new Uint8Array(out);
   return { id: new Uint8Array(cred.rawId).slice(), secret: view.slice() as Bytes };
 }
@@ -48,6 +54,7 @@ export async function usePasskey(options: { id: Bytes; salt: Bytes }[]): Promise
  */
 export async function createPasskey(email: string): Promise<{ id: Bytes; salt: Bytes; secret: Bytes }> {
   const cred = await call(
+    'create',
     () =>
       navigator.credentials.create({
         publicKey: {
@@ -56,7 +63,8 @@ export async function createPasskey(email: string): Promise<{ id: Bytes; salt: B
           user: { id: randomBytes(16), name: email, displayName: email },
           challenge: randomBytes(32),
           pubKeyCredParams: PARAMS,
-          authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+          // Unlocking always names the passkey, so security keys that can't store one still work.
+          authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
           extensions: { prf: {} },
         },
       }) as Promise<PublicKeyCredential | null>,

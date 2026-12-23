@@ -26,8 +26,8 @@ export const deviceName = () => {
 export const problem = (e: unknown): string => {
   if (e instanceof PasskeyError)
     return e.reason === 'cancelled'
-      ? 'The passkey prompt was closed or timed out. Nothing changed.'
-      : 'This passkey can’t protect your journal here. Use a passphrase instead.';
+      ? `The passkey prompt was closed, blocked or timed out. Nothing changed. (${e.detail})`
+      : `This passkey can’t protect your journal here. Use a passphrase instead. (${e.detail})`;
   if (e instanceof DecryptError) return 'This can’t unlock from here. Your entries haven’t changed. Try another way.';
   return `Something went wrong (${errorCode(e)}). Please try again.`;
 };
@@ -56,7 +56,7 @@ const Err = ({ children }: { children: ReactNode }) => (
   </p>
 );
 
-export function PassphraseForm(p: { onDone: (m: Method) => void; onBack: () => void }) {
+export function PassphraseForm(p: { onDone: (m: Method) => void; onBack: () => void; busy?: boolean; error?: string }) {
   const [text, setText] = useState(suggestPassphrase);
   const [error, setError] = useState('');
   const submit = (e: FormEvent) => {
@@ -74,8 +74,10 @@ export function PassphraseForm(p: { onDone: (m: Method) => void; onBack: () => v
         <input id="newphrase" type="text" autoComplete="off" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
       </div>
       <p className="fine">Write it down before you continue. Someone with a copy of your stored data could try to guess it, so a passkey is safer.</p>
-      <Err>{error}</Err>
-      <button className="btn pri">Use this passphrase</button>
+      <Err>{error || p.error}</Err>
+      <button className="btn pri" disabled={p.busy}>
+        {p.busy ? 'Setting up…' : 'Use this passphrase'}
+      </button>
       <button type="button" className="btn ghost" onClick={() => setText(suggestPassphrase())}>
         Suggest another
       </button>
@@ -152,19 +154,21 @@ export function SaveCode(p: { onDone: (m: Method) => void; busy?: boolean; error
   );
 }
 
-/** Creates a new way in plus a recovery code. Used by setup, recovery and rotation. */
-export function NewWayIn(p: { email: string; kicker: string; title: string; onDone: (m: Method[]) => Promise<void>; onCancel?: () => void; cancel?: string }) {
+/** Creates a new way in. Setup stops there. Recovery and rotation also replace the recovery code. */
+export function NewWayIn(p: { email: string; kicker: string; title: string; onDone: (m: Method[]) => Promise<void>; onCancel?: () => void; cancel?: string; withCode?: boolean }) {
   const [step, setStep] = useState<'choose' | 'phrase' | 'code'>('choose');
   const [method, setMethod] = useState<Method | null>(null);
   const t = useTask();
-  const accept = (m: Method) => {
+  const accept = async (m: Method) => {
+    if (!p.withCode) return p.onDone([m]);
     setMethod(m);
     setStep('code');
   };
+  const step1 = p.withCode ? `${p.kicker} · 1 of 2` : p.kicker;
   if (step === 'phrase')
     return (
-      <Gate kicker={`${p.kicker} · 1 of 2`} title="Use a passphrase." text="Keep these words somewhere safe.">
-        <PassphraseForm onDone={accept} onBack={() => setStep('choose')} />
+      <Gate kicker={step1} title="Use a passphrase." text="You’ll type this to open your journal. If you lose it, nobody can open your journal, including us.">
+        <PassphraseForm busy={t.busy} error={t.error} onDone={(m) => void t.run(() => accept(m))} onBack={() => setStep('choose')} />
       </Gate>
     );
   if (step === 'code')
@@ -179,15 +183,15 @@ export function NewWayIn(p: { email: string; kicker: string; title: string; onDo
     );
   return (
     <Gate
-      kicker={`${p.kicker} · 1 of 2`}
+      kicker={step1}
       title={p.title}
-      text="A passkey unlocks with your face, fingerprint or screen lock. You’ll be asked twice: once to create it and once to test it. Your Google sign-in alone won’t open your journal."
+      text="Use your fingerprint, face or screen lock to open your journal. You’ll be asked twice this first time: once to create the passkey and once to check it works."
     >
       <button className="btn pri" disabled={t.busy} onClick={() => void t.run(async () => accept(await passkeyMethod(p.email, deviceName())))}>
-        Create a passkey
+        {t.busy ? 'Setting up…' : 'Create a passkey'}
       </button>
-      <button className="btn ghost" onClick={() => setStep('phrase')}>
-        Use a passphrase instead
+      <button className="btn ghost" disabled={t.busy} onClick={() => setStep('phrase')}>
+        Passkey not working? Use a passphrase
       </button>
       {p.onCancel && (
         <button className="btn ghost" onClick={p.onCancel}>
@@ -209,6 +213,7 @@ export function UnlockForm(p: {
 }) {
   const hasPasskey = passkeyOptions(p.slots).length > 0;
   const hasPhrase = p.slots.some((s) => s.type === 'passphrase');
+  const hasCode = p.slots.some((s) => s.type === 'recovery');
   const first = hasPasskey ? 'passkey' : hasPhrase ? 'phrase' : 'code';
   const [way, setWay] = useState<'passkey' | 'phrase' | 'code'>(first);
   const [text, setText] = useState('');
@@ -270,7 +275,7 @@ export function UnlockForm(p: {
       <Err>{t.error}</Err>
       {hasPasskey && other('passkey', 'Use a passkey')}
       {hasPhrase && other('phrase', 'Use a passphrase')}
-      {p.offline ? <p className="fine">Reconnect to use a recovery code.</p> : other('code', 'Use a recovery code')}
+      {hasCode && (p.offline ? <p className="fine">Reconnect to use a recovery code.</p> : other('code', 'Use a recovery code'))}
       {p.extra}
     </form>
   );

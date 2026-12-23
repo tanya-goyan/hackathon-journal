@@ -50,10 +50,13 @@ Always use the `localhost` address. Browsers only allow encryption and passkeys 
 
 ### 3. First time in
 
-1. Click **Continue with test account**. Any email works.
-2. Choose **Use a passphrase instead** and save the passphrase.
-3. Save the recovery code, then type back groups 2 and 5.
-4. Click **Allow this account (local only)**.
+1. Click **Continue with test account**. Any name or email works. Use the same one to get back to the same journal.
+2. Click **Create a passkey** and approve it twice: once to create it, once to check it works.
+3. Start writing.
+
+If the passkey doesn't work in your browser, click **Passkey not working? Use a passphrase**. After the first time, you only unlock.
+
+**Add a backup** is optional and appears after your first entry. Without it, losing your passkey or passphrase means the journal can't be opened. The plan asks for the recovery code during setup, but it was moved here to keep the start simple.
 
 Your data stays on your own Cloudtop. It is not shared with other collaborators. Stopping with Ctrl+C keeps it in `.emulator-data/` for next time.
 
@@ -75,7 +78,8 @@ Ask for the change, then ask Jetski to stop the app, run `npm run test:all`, and
 
 | Flow | Steps | What you should see |
 | --- | --- | --- |
-| Set up | Continue with the test account, choose a passkey or passphrase, save the code, type groups 2 and 5, then **Allow this account (local only)** | An empty journal |
+| Set up | Continue with the test account, then create a passkey or passphrase | An empty journal |
+| Backup | After your first entry, **Add a backup**, unlock, save the code, type groups 2 and 5 | "Recovery code saved" |
 | Write | **Write**, add text, **Done** | The entry under Today |
 | Accidental tap | **Write**, then **Done** with nothing typed | Nothing is saved |
 | Streak | Add entries for the last 4 days by changing the date, then one for today | A flower and "5 days in a row" |
@@ -87,7 +91,7 @@ Ask for the change, then ask Jetski to stop the app, run `npm run test:all`, and
 | Lock | Menu, **Lock now**, then unlock | Nothing readable until you unlock |
 | Second device | Open an Incognito window with the same email and passphrase | The same entries |
 | Conflict | In both windows open the same entry. Set one offline in DevTools, edit both, go online | "Two versions" |
-| Recovery code | Reload, **Use a recovery code** | It asks for a new way in, and the old code stops working |
+| Recovery code | After adding a backup, reload, **Use a recovery code** | It asks for a new way in, and the old code stops working |
 | Export | Settings, **Export** | A ZIP you can open without the app |
 | New key | Settings, **Privacy & unlock**, **Change the vault key** | The old passphrase stops working |
 | Delete | Settings, **Delete account**, type DELETE | Back at sign-in with nothing left |

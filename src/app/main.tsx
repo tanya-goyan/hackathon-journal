@@ -15,7 +15,7 @@ import './app.css';
 import { Ic, Leaves, plural } from './art';
 import { Editor } from './editor';
 import { Calendar, CollectionPage, Home, NameCollection, Privacy, Search, StreakPage, Trash } from './screens';
-import { Security, Settings } from './settings';
+import { BackupDialog, Security, Settings } from './settings';
 import { listed, UiContext, useJournal, useUi, type Route, type Ui } from './ui';
 
 type Vault = VaultRow & { offline: boolean };
@@ -85,11 +85,6 @@ function Waiting({ uid, retry }: { uid: string; retry: () => Promise<void> }) {
       <button className="btn pri" disabled={t.busy} onClick={() => void t.run(retry)}>
         Try again
       </button>
-      {LOCAL && (
-        <button className="btn" onClick={() => void t.run(async () => void (await fetch(`/__local/allow?uid=${uid}`, { method: 'POST' }), await retry()))}>
-          Allow this account (local only)
-        </button>
-      )}
       <p className="err">{t.error}</p>
     </Gate>
   );
@@ -126,6 +121,34 @@ function Strip() {
       {parts.join(' · ')}
     </div>
   ) : null;
+}
+
+const SNOOZE = 7 * 86_400_000;
+
+/** A gentle reminder once there is something worth backing up. */
+function BackupReminder({ data, reload }: { data: VaultRow; reload: () => Promise<void> }) {
+  const j = useJournal();
+  const ui = useUi();
+  const key = `backup-later-${ui.uid}`;
+  const [later, setLater] = useState(() => Date.now() - Number(localStorage.getItem(key) ?? 0) < SNOOZE);
+  if (later || !j.status.online || !listed(j).length || data.slots.some((s) => s.type === 'recovery')) return null;
+  return (
+    <div className="strip">
+      Lose your {data.slots.some((s) => s.type === 'passkey') ? 'passkey' : 'passphrase'} and this journal can’t be opened.
+      <button className="btn ghost" onClick={() => ui.dialog(<BackupDialog data={data} reload={reload} />)}>
+        Add a backup
+      </button>
+      <button
+        className="btn ghost"
+        onClick={() => {
+          localStorage.setItem(key, String(Date.now()));
+          setLater(true);
+        }}
+      >
+        Later
+      </button>
+    </div>
+  );
 }
 
 function Menu({ open, route }: { open: boolean; route: Route }) {
@@ -284,6 +307,7 @@ function Shell(p: {
       <Menu open={menu} route={route} />
       <main className="view enter" key={route.v + ('id' in route ? route.id : '')} inert={menu || !!dialog}>
         <Strip />
+        {route.v === 'home' && <BackupReminder data={p.data} reload={p.reload} />}
         {page()}
       </main>
       <div className={`toast ${toast ? 'on' : ''}`} role="status">
@@ -399,6 +423,8 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
 
   const create = async (methods: Method[]) => {
     try {
+      // Test accounts are invited automatically. A real project still needs the owner to add people.
+      if (LOCAL) await fetch(`/__local/allow?uid=${uid}`, { method: 'POST' });
       const vk = await setUpVault(uid, methods);
       const v = await load();
       await enter(vk, v!);
@@ -449,7 +475,7 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
         );
       case 'setup':
         return RIGHT_HOST ? (
-          <NewWayIn email={user.email ?? 'Haven'} kicker="Setup" title="Protect your journal." onDone={create} onCancel={() => void signOutNow()} cancel="Use another account" />
+          <NewWayIn email={user.email ?? 'Haven'} kicker="Setup" title="Lock it with a passkey." onDone={create} onCancel={() => void signOutNow()} cancel="Use another account" />
         ) : (
           <Gate kicker="Haven" title="Wrong address." text="Passkeys only work on Haven’s own address, so a journal can’t be set up here.">
             <p />
@@ -484,6 +510,7 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
             email={user.email ?? 'Haven'}
             kicker="Recovery"
             title="Choose a new way in."
+            withCode
             onDone={async (methods) => {
               const v = data!;
               await changeSlots(uid, phase.vk, v.vault.vkVersion, methods, v.slots.filter((s) => s.type === 'recovery'));
@@ -499,6 +526,7 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
             email={user.email ?? 'Haven'}
             kicker="New key"
             title="Set up your new way in."
+            withCode={data!.slots.some((s) => s.type === 'recovery')}
             onDone={async (methods) => {
               const vk = await startRotation(uid, phase.vk!, data!.vault, data!.slots, methods);
               const v = await load();

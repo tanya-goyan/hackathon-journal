@@ -134,6 +134,35 @@ function ChangeDialog(p: { title: string; data: VaultRow; onReady: (vk: Bytes) =
   );
 }
 
+/** Adds or replaces the recovery code. */
+export function BackupDialog({ data, reload }: { data: VaultRow; reload: () => Promise<void> }) {
+  const ui = useUi();
+  const old = data.slots.filter((s) => s.type === 'recovery');
+  return (
+    <ChangeDialog
+      title={old.length ? 'New recovery code' : 'Add a backup'}
+      data={data}
+      onReady={async (vk) => <SaveBackup onSave={async (m) => {
+        await changeSlots(ui.uid, vk, data.vault.vkVersion, [m], old);
+        vk.fill(0);
+        await reload();
+        ui.dialog(null);
+        ui.toast('Recovery code saved');
+      }} />}
+    />
+  );
+}
+
+function SaveBackup({ onSave }: { onSave: (m: Method) => Promise<void> }) {
+  const t = useTask();
+  return (
+    <>
+      <p>Keep this code outside Haven. It opens your journal if you lose your passkey or passphrase.</p>
+      <SaveCode busy={t.busy} error={t.error} onDone={(m) => void t.run(() => onSave(m))} />
+    </>
+  );
+}
+
 export function Security({ data, reload, onRotate }: { data: VaultRow; reload: () => Promise<void>; onRotate: () => void }) {
   const j = useJournal();
   const ui = useUi();
@@ -218,14 +247,10 @@ export function Security({ data, reload, onRotate }: { data: VaultRow; reload: (
           }
         />
         <Option
-          title="New recovery code"
-          hint="The old code stops working"
+          title={data.slots.some((s) => s.type === 'recovery') ? 'New recovery code' : 'Add a backup'}
+          hint={data.slots.some((s) => s.type === 'recovery') ? 'The old code stops working' : 'A recovery code, in case you lose your passkey'}
           disabled={!online}
-          onClick={() =>
-            change('New recovery code', async (vk) => (
-              <SaveCode onDone={(m) => void t.run(() => save(vk, [m], data.slots.filter((s) => s.type === 'recovery'), 'New recovery code saved'))} />
-            ))
-          }
+          onClick={() => ui.dialog(<BackupDialog data={data} reload={reload} />)}
         />
         <h2>This journal</h2>
         <label className="optionRow">
