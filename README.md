@@ -2,19 +2,74 @@
 
 A private journal for text, voice and photos. Everything is encrypted on the device before it reaches Firebase. The design is in [implementation.md](implementation.md).
 
-## Run it on your machine
+## Run it on your Cloudtop with Jetski
 
-You need Node 22 or newer, Chrome, and Java 21. The Firestore emulator does not start on Java 24 or newer. If Java 21 is not in `/usr/lib/jvm/java-21-openjdk-amd64`, set `HAVEN_JAVA_HOME`.
+It runs on Firebase emulators with made-up accounts. You don't need a Firebase project, a Google login for the app, or any keys.
+
+### 1. Ask Jetski to set it up
+
+Open Jetski on your Cloudtop and paste this:
+
+```text
+Clone https://github.com/tanya-goyan/hackathon-journal into ~/Projects/hackathon-journal and follow its README to run it on this Cloudtop.
+Install npm and openjdk-21-jre-headless with apt if they are missing. Run npm install in the project folder and in functions/.
+Then start it with npm start as a background task that keeps running, check that http://localhost:5173/app returns 200, and tell me when I can open it.
+Don't push anything to GitHub.
+```
+
+Approve the commands it asks to run outside the sandbox. The first install takes several minutes.
+
+<details>
+<summary>Or do it yourself in a Cloudtop terminal</summary>
 
 ```bash
+sudo apt install -y npm openjdk-21-jre-headless
+git clone https://github.com/tanya-goyan/hackathon-journal ~/Projects/hackathon-journal
+cd ~/Projects/hackathon-journal
 npm install
 npm --prefix functions install
 npm start
 ```
 
-Open http://localhost:5173. This uses Firebase emulators and made-up accounts, never a real project. Your test journal is kept in `.emulator-data/` when you stop with Ctrl+C.
+Wait for `Haven is running`, and leave that terminal open.
+</details>
 
-If the app runs on another machine, forward the port from the computer your browser is on: `ssh -L 5173:localhost:5173 HOST`. Use the `localhost` address, because browsers only allow encryption and passkeys on `localhost` or HTTPS.
+### 2. Open it
+
+**Browser on your laptop (most people):** in a terminal on your **laptop**, not the Cloudtop, run this and leave it open. Replace `YOUR_CLOUDTOP` with your Cloudtop's full host name.
+
+```bash
+ssh -L 5173:localhost:5173 YOUR_CLOUDTOP
+```
+
+Then open http://localhost:5173 on the laptop.
+
+**Browser inside the Cloudtop (remote desktop):** just open http://localhost:5173. No tunnel needed.
+
+Always use the `localhost` address. Browsers only allow encryption and passkeys on `localhost` or HTTPS, so the Cloudtop's own name won't work.
+
+### 3. First time in
+
+1. Click **Continue with test account**. Any email works.
+2. Choose **Use a passphrase instead** and save the passphrase.
+3. Save the recovery code, then type back groups 2 and 5.
+4. Click **Allow this account (local only)**.
+
+Your data stays on your own Cloudtop. It is not shared with other collaborators. Stopping with Ctrl+C keeps it in `.emulator-data/` for next time.
+
+### If something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| "This site can't be reached" on your laptop | Start the `ssh -L` command on the laptop and keep it open |
+| The page never loads on the Cloudtop | Close any `ssh -L 5173...` you started on the Cloudtop itself |
+| "Port taken" or "address already in use" | The app or its tests are already running. Stop the other one first |
+| Firestore emulator exits with code 1 | Install Java 21. It does not start on Java 24 or newer. If Java 21 is somewhere unusual, set `HAVEN_JAVA_HOME` |
+| `npm: command not found` | `sudo apt install -y npm` |
+
+### Changing the code with Jetski
+
+Ask for the change, then ask Jetski to stop the app, run `npm run test:all`, and start it again. Work on a branch and open a pull request.
 
 ## Try each flow
 
@@ -37,7 +92,7 @@ If the app runs on another machine, forward the port from the computer your brow
 | New key | Settings, **Privacy & unlock**, **Change the vault key** | The old passphrase stops working |
 | Delete | Settings, **Delete account**, type DELETE | Back at sign-in with nothing left |
 
-The emulator dashboard at http://localhost:4000 shows what the server stores. Entries should be unreadable bytes.
+On the Cloudtop, the emulator dashboard at http://localhost:4000 shows what the server stores. Entries should be unreadable bytes.
 
 ## Automated tests
 
