@@ -1,0 +1,36 @@
+{
+  "name": "haven-journal",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "npm run build:local && node scripts/local.mjs",
+    "build": "tsc --noEmit && vite build",
+    "build:local": "vite build --mode emulator",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run tests/unit",
+    "test:rules": "node scripts/local.mjs --exec \"vitest run tests/rules\"",
+    "test:e2e": "npm run build:local && node scripts/local.mjs --exec \"playwright test\"",
+    "test:all": "npm run typecheck && npm test && npm run test:rules && npm run test:e2e"
+  },
+  "dependencies": {
+    "@scure/bip39": "^1.6.0",
+    "fflate": "^0.8.0",
+    "firebase": "^11.9.1",
+    "hash-wasm": "^4.12.0",
+    "react": "19.1.0",
+    "react-dom": "19.1.0"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^4.0.1",
+    "@playwright/test": "^1.53.0",
+    "@types/node": "^24.0.9",
+    "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.1.6",
+    "@vitejs/plugin-react": "^4.6.0",
+    "firebase-tools": "^14.9.0",
+    "typescript": "5.8.3",
+    "vite": "^7.0.6",
+    "vitest": "^3.2.4"
+  }
+}

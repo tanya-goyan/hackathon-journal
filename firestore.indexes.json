@@ -1,0 +1,45 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    {
+      "collectionGroup": "entries",
+      "fieldPath": "ct",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "journalCollections",
+      "fieldPath": "ct",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "state",
+      "fieldPath": "ct",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "keySlots",
+      "fieldPath": "ct",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "keySlots",
+      "fieldPath": "salt",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "keySlots",
+      "fieldPath": "label",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "keySlots",
+      "fieldPath": "credentialId",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "users",
+      "fieldPath": "oldVks",
+      "indexes": []
+    }
+  ]
+}

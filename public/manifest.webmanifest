@@ -1,0 +1,1 @@
+{ "name": "Haven", "short_name": "Haven", "start_url": "/app", "scope": "/", "display": "standalone", "background_color": "#eef3f0", "theme_color": "#1f6b4a", "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

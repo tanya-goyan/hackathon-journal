@@ -1,0 +1,123 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function verified() {
+      return request.auth.token.firebase.sign_in_provider == 'google.com'
+          || request.auth.token.email_verified == true;
+    }
+    function owns(uid) {
+      return request.auth != null && request.auth.uid == uid && verified();
+    }
+    function vaultAfter(uid) {
+      return getAfter(/databases/$(database)/documents/users/$(uid)).data;
+    }
+
+    // Shared shape for entries, journalCollections and settings.
+    function envelope(uid, maxCt) {
+      let d = request.resource.data;
+      let f = ['v', 'kv', 'rev', 'deleted', 'ct', 'updatedAt'];
+      return d.keys().hasOnly(f) && d.keys().hasAll(f)
+        && d.v == 1
+        && d.kv == vaultAfter(uid).vkVersion
+        && d.rev is int
+        && d.deleted is bool
+        && d.ct is bytes
+        && d.updatedAt == request.time
+        && (d.deleted ? d.ct.size() == 0
+                      : d.ct.size() >= 1052 && d.ct.size() <= maxCt);
+    }
+    function firstRev() {
+      return request.resource.data.rev == 1
+          && request.resource.data.deleted == false;
+    }
+    function nextRev() {
+      return resource.data.deleted == false
+          && request.resource.data.rev == resource.data.rev + 1;
+    }
+
+    match /users/{uid} {
+      function vaultShape() {
+        let d = request.resource.data;
+        let f = ['v', 'vkVersion', 'rotating', 'oldVks', 'createdAt', 'updatedAt'];
+        return d.keys().hasOnly(f) && d.keys().hasAll(f)
+          && d.v == 1 && d.vkVersion is int && d.rotating is bool
+          && d.updatedAt == request.time;
+      }
+      function startsRotation() {
+        return resource.data.rotating == false
+          && request.resource.data.rotating == true
+          && request.resource.data.vkVersion == resource.data.vkVersion + 1
+          && request.resource.data.oldVks is bytes
+          && request.resource.data.oldVks.size() <= 1052
+          && request.resource.data.oldVks.size() ==
+             (resource.data.oldVks == null ? 60 : resource.data.oldVks.size() + 32);
+      }
+      function endsRotation() {
+        return resource.data.rotating == true
+          && request.resource.data.rotating == false
+          && request.resource.data.vkVersion == resource.data.vkVersion
+          && request.resource.data.oldVks == resource.data.oldVks;
+      }
+
+      allow get: if owns(uid);
+      allow create: if owns(uid) && vaultShape()
+        && request.resource.data.vkVersion == 1
+        && request.resource.data.rotating == false
+        && request.resource.data.oldVks == null
+        && request.resource.data.createdAt == request.time
+        // Private release gate. Remove this line to open sign-up.
+        && exists(/databases/$(database)/documents/allowedUsers/$(uid))
+        && !exists(/databases/$(database)/documents/deletions/$(uid));
+      allow update: if owns(uid) && vaultShape()
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (startsRotation() || endsRotation());
+      // No list and no delete. The deletion function removes this document.
+
+      match /keySlots/{slotId} {
+        function slotShape() {
+          let d = request.resource.data;
+          let f = ['v', 'kv', 'type', 'salt', 'credentialId', 'kdf',
+                   'ct', 'label', 'createdAt'];
+          return d.keys().hasOnly(f) && d.keys().hasAll(f)
+            && d.v == 1
+            && d.kv == vaultAfter(uid).vkVersion
+            && d.salt is bytes && d.salt.size() == 32
+            && d.ct is bytes && d.ct.size() == 60
+            && (d.label == null || (d.label is bytes && d.label.size() == 92))
+            && d.createdAt == request.time
+            && slotTypeOk(d);
+        }
+        function slotTypeOk(d) {
+          return (d.type == 'passkey' && d.kdf == null
+                  && d.credentialId is bytes && d.credentialId.size() <= 1023)
+              || (d.type == 'recovery' && d.kdf == null && d.credentialId == null)
+              || (d.type == 'passphrase' && d.credentialId == null
+                  && d.kdf.keys().hasOnly(['alg', 'mKiB', 't', 'p'])
+                  && d.kdf.alg == 'argon2id'
+                  && d.kdf.mKiB >= 19456 && d.kdf.t >= 2 && d.kdf.p >= 1);
+        }
+        allow read, delete: if owns(uid);
+        allow create: if owns(uid) && slotShape();
+      }
+
+      match /entries/{entryId} {
+        allow read: if owns(uid);
+        allow create: if owns(uid) && envelope(uid, 524316) && firstRev();
+        allow update: if owns(uid) && envelope(uid, 524316) && nextRev();
+      }
+      match /journalCollections/{id} {
+        allow read: if owns(uid);
+        allow create: if owns(uid) && envelope(uid, 4124) && firstRev();
+        allow update: if owns(uid) && envelope(uid, 4124) && nextRev();
+      }
+      match /state/settings {
+        allow read: if owns(uid);
+        allow create: if owns(uid) && envelope(uid, 4124) && firstRev();
+        allow update: if owns(uid) && envelope(uid, 4124) && nextRev()
+          && request.resource.data.deleted == false;
+      }
+    }
+    // allowedUsers, deletions and everything else: no rule, so no access.
+  }
+}

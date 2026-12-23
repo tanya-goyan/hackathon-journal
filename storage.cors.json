@@ -1,0 +1,14 @@
+[
+  {
+    "origin": [
+      "https://YOUR_APP_HOST"
+    ],
+    "method": [
+      "GET"
+    ],
+    "responseHeader": [
+      "Content-Type"
+    ],
+    "maxAgeSeconds": 3600
+  }
+]

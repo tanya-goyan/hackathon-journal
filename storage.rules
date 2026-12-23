@@ -1,0 +1,24 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function owns(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && (request.auth.token.firebase.sign_in_provider == 'google.com'
+            || request.auth.token.email_verified == true);
+    }
+    match /users/{uid}/media/{mediaId}/{part} {
+      allow get, delete: if owns(uid);
+      allow create: if owns(uid)
+        && resource == null
+        && firestore.exists(/databases/(default)/documents/users/$(uid))
+        && mediaId.matches('^[A-Za-z0-9_-]{20,32}$')
+        && part.matches('^(full|thumb)-[0-9]{1,3}$')
+        && request.resource.contentType == 'application/octet-stream'
+        && request.resource.size >= 65552
+        && request.resource.size <= 4194320;
+    }
+    match /users/{uid}/media/{allPaths=**} {
+      allow list: if owns(uid);
+    }
+  }
+}

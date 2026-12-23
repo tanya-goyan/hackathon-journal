@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env*
+!.env.example
+!.env.emulator
+*.log
+test-results/
+playwright-report/
+.firebase/
+.emulator-data/
