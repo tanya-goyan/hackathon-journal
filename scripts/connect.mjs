@@ -8,7 +8,7 @@
  * invited.txt lists who may create a journal, one Google email per line.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 
 const [project, ...flags] = process.argv.slice(2);
 if (!/^[a-z][a-z0-9-]{4,29}$/.test(project ?? '')) {
@@ -51,6 +51,7 @@ if (flags.includes('--deploy')) {
   if (!rules.includes(marker)) throw new Error('firestore.rules has no invite list marker');
   mkdirSync('.live', { recursive: true });
   writeFileSync('.live/firestore.rules', rules.replace(marker, JSON.stringify(invited).replaceAll('"', "'")));
-  writeFileSync('.live/firebase.json', JSON.stringify({ firestore: { rules: 'firestore.rules', indexes: '../firestore.indexes.json' } }));
+  writeFileSync('.live/firebase.json', JSON.stringify({ firestore: { rules: 'firestore.rules', indexes: 'firestore.indexes.json' } }));
+  copyFileSync('firestore.indexes.json', '.live/firestore.indexes.json');
   process.stdout.write(firebase('deploy', '--only', 'firestore', '--config', '.live/firebase.json'));
 }
