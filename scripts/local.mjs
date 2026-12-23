@@ -58,7 +58,7 @@ function headersFor(path) {
 
 const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress);
 
-const server = http.createServer(async (req, res) => {
+const handle = async (req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   const port = upstream(path);
   if (port) {
@@ -90,7 +90,11 @@ const server = http.createServer(async (req, res) => {
   } catch {
     res.writeHead(404, { 'Content-Type': 'text/plain' }).end('Not found');
   }
-});
+};
+const server = http.createServer(handle);
+// "localhost" can also mean ::1. Holding both stops a stray local tunnel from taking over the address.
+const server6 = http.createServer(handle);
+server6.on('error', () => console.warn(`  Something else is using [::1]:${PORT}. Close any "ssh -L ${PORT}" running on this machine.`));
 
 const args = ['firebase', 'emulators:start', '--project', PROJECT, '--only', 'auth,firestore,storage,functions'];
 // Keep the journal between runs, but give automated tests a clean slate.
@@ -102,6 +106,8 @@ const stop = (code = 0) => {
   stopping = true;
   server.close();
   server.closeAllConnections();
+  if (server6.listening) server6.close();
+  server6.closeAllConnections();
   emulators.once('exit', () => process.exit(code));
   process.kill(-emulators.pid, 'SIGINT');
   setTimeout(() => process.exit(code), 20000).unref();
@@ -116,6 +122,7 @@ emulators.stdout.on('data', (d) => {
   if (!command || /error|warn/i.test(text)) process.stdout.write(text);
   if (ready || !text.includes('All emulators ready')) return;
   ready = true;
+  server6.listen(PORT, '::1');
   server.listen(PORT, '127.0.0.1', () => {
     if (!command) return console.log(`\n  Haven is running:  http://localhost:${PORT}\n  Stop with Ctrl+C. Your test journal is kept in ${DATA}/\n`);
     spawn(command, { shell: true, stdio: 'inherit' }).on('exit', (code) => stop(code ?? 1));
