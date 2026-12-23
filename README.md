@@ -72,8 +72,11 @@ Always use the `localhost` address. Browsers only allow encryption on `localhost
 ### 3. First time in
 
 1. **Continue with Google.**
-2. **Create a 6-digit PIN**, then repeat it. It unlocks Haven on this device only.
-3. **Save your recovery code**, then pick the two groups it asks for. You need it on every new device, and if you forget your PIN. If you lose it and your PIN, nobody can open your journal.
+2. **Create a 6-digit PIN**, then repeat it.
+
+That's it. On any other device or browser, use the same Google account and the same PIN.
+
+The PIN can't be looked up. If you forget it, **Forgot PIN?** lets you start over, which deletes the journal. A backup code or passkey is optional, under Settings, Privacy & unlock.
 
 ### If something goes wrong
 
@@ -98,9 +101,9 @@ Always use the `localhost` address. Browsers only allow encryption on `localhost
 | Search | Search for a word from an entry, caption or transcript | The matching entries |
 | Photo, video, voice | Use the buttons at the bottom of an entry. Record, or choose a file | The file with a caption box |
 | Crash recovery | Record for 10 seconds, reload, enter your PIN | "Recovered recording" |
-| Wrong PIN | Enter a wrong PIN 10 times | The PIN is removed and only recovery works |
-| Forgot PIN | **Forgot PIN?**, **Use a recovery code** | A new PIN and a new code. The old code stops working |
-| Second device | Open an Incognito window with the same account and the recovery code | The same entries |
+| Forgot PIN | **Forgot PIN?**, **Start over**, type DELETE | An empty journal and a new PIN |
+| Second device | Open an Incognito window with the same account and PIN | The same entries |
+| Delete account | Settings, **Delete account**, type DELETE | Back at sign-in with nothing left |
 | Conflict | Open the same entry in both windows. Set one offline in DevTools, edit both, go online | "Two versions" |
 | Export | Settings, **Export** | A ZIP you can open without the app |
 
@@ -109,7 +112,7 @@ Always use the `localhost` address. Browsers only allow encryption on `localhost
 Stop the app first, because the last two use the same ports. These always use emulators, never the real project.
 
 ```bash
-npm test             # encryption, PIN, recovery code, streaks, merging
+npm test             # encryption, PIN, backup code, streaks, merging
 npm run test:rules   # Firestore and Storage rules
 npm run test:e2e     # the flows above, in Chrome
 ```
@@ -124,7 +127,7 @@ npm run connect -- PROJECT_ID --deploy
 
 `invited.txt` is not committed, because this repository is public. Deploying replaces the project's Firestore rules.
 
-**Free plan.** Without billing, encrypted files go into Firestore: about 1 GB in total, 20 MB per file, 4 minutes per video. Deleting an account is not available, because it needs a Cloud Function.
+**Free plan.** Without billing, encrypted files go into Firestore: about 1 GB in total, 20 MB per file, 4 minutes per video. Deleting a journal runs in the browser, because there is no Cloud Function.
 
 **With billing (Blaze).** Set up Cloud Storage, remove `VITE_MEDIA_STORE` from `.env.live.local`, and deploy `storage.rules` and `functions/`.
 
@@ -132,7 +135,8 @@ There is no public website yet. Before one, choose the final domain: passkeys on
 
 ## What changed from the plan
 
-- **PIN instead of passkey for daily unlock,** to match the current mock. Passkeys are now an optional way to recover. The PIN never leaves the device. It is weaker than a passkey if someone copies the browser's files, because six digits can be guessed.
+- **A 6-digit PIN unlocks the journal on every device.** The plan used passkeys and a required recovery code. This is much simpler to use and weaker: entries are still encrypted before they leave the device, but six digits are only a million guesses, so someone with a copy of the database could work out a PIN. Don't promise users that nobody else can ever read their entries.
+- **Owners can delete their own documents** in the Firestore rules, so people can start over without a server.
 - **Video was added.** The plan left it out.
 - **Invites by email,** as well as by account ID.
 - **Files can live in Firestore** on the free plan.

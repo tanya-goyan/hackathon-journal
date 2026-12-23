@@ -7,11 +7,11 @@ import type { Bytes } from '../crypto/core';
 import { errorCode, functions } from '../data/cloud';
 import { Journal } from '../data/journal';
 import { LocalStore, type VaultRow } from '../data/local';
-import type { PinSlot } from '../crypto/vault';
-import { changeSlots, loadPin, loadVault, savePin, setUpVault, startRotation, type Method } from '../data/vaultOps';
+import { FREE_PLAN } from '../data/mediaStore';
+import { changeSlots, eraseJournal, loadVault, pinMethod, pinSlots, setUpVault, startRotation } from '../data/vaultOps';
 import { auth, LOCAL, RIGHT_HOST } from '../shared/firebase';
 import { GearIcon, Gate, savedTheme, type Theme } from '../shared/gate';
-import { ChoosePin, codeCopy, EnterPin, Recover, SaveCode, useTask } from './access';
+import { ChoosePin, EnterPin, ForgotPin, useTask } from './access';
 import './app.css';
 import { Ic, Leaves, plural } from './art';
 import { Editor } from './editor';
@@ -24,45 +24,48 @@ type Vault = VaultRow & { offline: boolean };
 type Phase =
   | { p: 'loading' }
   | { p: 'error'; code: string }
-  /** Setup: choose a PIN, then save a recovery code. */
-  | { p: 'setup'; pin?: string }
-  | { p: 'waiting'; pin: string; code: Method }
-  | { p: 'locked' }
-  | { p: 'recover'; note?: string }
-  /** Access proven another way: set this device's PIN, and replace the code if it was used. */
-  | { p: 'newPin'; vk: Bytes; replaceCode: boolean; pin?: string }
-  | { p: 'rotate'; vk?: Bytes; pin?: string }
-  | { p: 'ready'; journal: Journal; how: 'first' | 'device' | 'pin' }
+  | { p: 'setup' }
+  | { p: 'waiting'; pin: string }
+  | { p: 'locked'; note?: string }
+  | { p: 'forgot' }
+  /** Access proven with a backup: choose a new PIN. */
+  | { p: 'newPin'; vk: Bytes }
+  | { p: 'rotate'; vk?: Bytes }
+  | { p: 'ready'; journal: Journal }
   | { p: 'open'; journal: Journal; write?: boolean }
-  | { p: 'delete' };
+  | { p: 'delete'; startOver?: boolean };
 
 /* ---------- account deletion ---------- */
 
-function DeleteAccount({ uid, onCancel }: { uid: string; onCancel: () => void }) {
+function DeleteAccount(p: { uid: string; startOver?: boolean; onCancel: () => void; onErased: () => void }) {
   const [word, setWord] = useState('');
   const t = useTask();
   const submit = (e: FormEvent) => {
     e.preventDefault();
     void t.run(async () => {
-      try {
-        await httpsCallable(functions, 'deleteAccount', { timeout: 540_000 })();
-      } catch (err) {
-        if (errorCode(err) === 'failed-precondition') return location.assign('/signin?next=delete');
-        throw err;
+      if (FREE_PLAN || p.startOver) {
+        await eraseJournal(p.uid);
+        if (p.startOver) return p.onErased();
+        // Needs a recent sign-in. If it is refused, the empty login that remains holds no journal.
+        await auth.currentUser?.delete().catch(() => {});
+      } else {
+        try {
+          await httpsCallable(functions, 'deleteAccount', { timeout: 540_000 })();
+        } catch (err) {
+          if (errorCode(err) === 'failed-precondition') return location.assign('/signin?next=delete');
+          throw err;
+        }
       }
-      await LocalStore.wipe(uid);
+      await LocalStore.wipe(p.uid);
       await signOut(auth);
     });
   };
   return (
     <Gate
-      kicker="Account"
-      title="Delete everything?"
-      text="This removes every entry, photo and recording, and your account. It can’t be undone, and your PIN isn’t needed."
+      kicker={p.startOver ? 'Haven' : 'Account'}
+      title={p.startOver ? 'Start over?' : 'Delete everything?'}
+      text={`This deletes every entry, photo and recording${p.startOver ? ', then lets you choose a new PIN' : ', and your account'}. It can’t be undone.`}
     >
-      <p className="fine">
-        Hidden copies expire later: files after about 7 days, recent database versions after about an hour, and backups after their set period. Remove Haven’s passkeys from your own password manager.
-      </p>
       <form onSubmit={submit} className="col">
         <label className="lab" htmlFor="word">
           Type DELETE to confirm
@@ -72,9 +75,9 @@ function DeleteAccount({ uid, onCancel }: { uid: string; onCancel: () => void })
         </div>
         <p className="err">{t.error}</p>
         <button className="btn danger" disabled={word !== 'DELETE' || t.busy}>
-          {t.busy ? 'Deleting…' : 'Delete my account'}
+          {t.busy ? 'Deleting…' : p.startOver ? 'Delete and start over' : 'Delete my account'}
         </button>
-        <button type="button" className="btn ghost" onClick={onCancel}>
+        <button type="button" className="btn ghost" onClick={p.onCancel}>
           Cancel
         </button>
       </form>
@@ -206,8 +209,6 @@ function Shell(p: {
   user: User;
   journal: Journal;
   data: VaultRow;
-  store: LocalStore;
-  pin: PinSlot | null;
   startWriting?: boolean;
   theme: Theme;
   setTheme: (t: Theme) => void;
@@ -278,7 +279,7 @@ function Shell(p: {
     trash: () => <Trash />,
     privacy: () => <Privacy />,
     settings: () => <Settings onSignOut={p.onSignOut} onDelete={p.onDelete} />,
-    security: () => <Security data={p.data} store={p.store} pin={p.pin} reload={p.reload} onRotate={p.onRotate} />,
+    security: () => <Security data={p.data} reload={p.reload} onRotate={p.onRotate} />,
     storage: () => <Storage />,
     editor: () => 'id' in route && <Editor key={route.id} id={route.id} add={route.add} />,
     collection: () => 'id' in route && <CollectionPage key={route.id} id={route.id} />,
@@ -315,7 +316,6 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
   const uid = user.uid;
   const [phase, setPhase] = useState<Phase>({ p: 'loading' });
   const [data, setData] = useState<Vault | null>(null);
-  const [pin, setPin] = useState<PinSlot | null>(null);
   const store = useRef<LocalStore | null>(null);
   const journal = phase.p === 'open' ? phase.journal : null;
   const live = useRef<Journal | null>(null);
@@ -325,7 +325,6 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
     store.current ??= await LocalStore.open(uid);
     const v = await loadVault(uid, store.current);
     setData(v);
-    setPin(v && (await loadPin(store.current, v.vault)));
     return v;
   }, [uid]);
 
@@ -334,9 +333,7 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
       setPhase({ p: 'loading' });
       try {
         const v = await load();
-        if (!v) return setPhase({ p: 'setup' });
-        const hasPin = await loadPin(store.current!, v.vault);
-        setPhase(hasPin ? { p: 'locked' } : { p: 'recover', note });
+        setPhase(v ? { p: 'locked', note } : { p: 'setup' });
       } catch (e) {
         setPhase({ p: 'error', code: errorCode(e) });
       }
@@ -378,7 +375,7 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
       const j = await Journal.open(uid, vk, v.vault, store.current!);
       j.onEnd = (why) => {
         if (live.current !== j) return;
-        if (why === 'rotated') void lock('The journal key was changed on another device. Recover access to continue.');
+        if (why === 'rotated') void lock('The journal key was changed on another device. Enter your PIN to continue.');
         else void forget();
       };
       return j;
@@ -411,30 +408,19 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
     };
   }, [journal, lock]);
 
-  const create = async (chosen: string, code: Method) => {
+  const create = async (chosen: string) => {
     try {
       // Test accounts are invited automatically. A real project still needs the owner to add people.
       if (LOCAL) await fetch(`/__local/allow?uid=${uid}`, { method: 'POST' });
-      const vk = await setUpVault(uid, [code]);
-      await savePin(uid, store.current!, 1, vk, chosen);
+      const vk = await setUpVault(uid, [pinMethod(chosen)]);
       const v = await load();
-      setPhase({ p: 'ready', journal: await openJournal(vk, v!), how: 'first' });
+      setPhase({ p: 'ready', journal: await openJournal(vk, v!) });
     } catch (e) {
       if (errorCode(e) !== 'permission-denied') throw e;
       // Either another device finished first, or this account is not on the list.
       const v = await load();
-      setPhase(v ? { p: 'recover', note: 'Your journal was already set up on another device.' } : { p: 'waiting', pin: chosen, code });
+      setPhase(v ? { p: 'locked', note: 'Your journal was already set up on another device. Enter the PIN you chose there.' } : { p: 'waiting', pin: chosen });
     }
-  };
-
-  /** Saves this device's PIN after access was proven, replacing a used recovery code. */
-  const adopt = async (vk: Bytes, chosen: string, code?: Method) => {
-    const v = data!;
-    const wasNew = !(await store.current!.getMeta('pin'));
-    if (code) await changeSlots(uid, vk, v.vault.vkVersion, [code], v.slots.filter((s) => s.type === 'recovery'));
-    await savePin(uid, store.current!, v.vault.vkVersion, vk, chosen);
-    await load();
-    setPhase({ p: 'ready', journal: await openJournal(vk, v), how: wasNew ? 'device' : 'pin' });
   };
 
   if (phase.p === 'open')
@@ -443,8 +429,6 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
         user={user}
         journal={phase.journal}
         data={data!}
-        store={store.current!}
-        pin={pin}
         startWriting={phase.write}
         theme={theme}
         setTheme={setTheme}
@@ -456,20 +440,6 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
       />
     );
   return <main className="view">{gate()}</main>;
-
-  function codeGate(kicker: string, replacing: boolean, onDone: (m: Method) => Promise<void>, back?: () => void) {
-    return (
-      <SaveCode
-        onDone={onDone}
-        back={back && { label: 'Change PIN', run: back }}
-        wrap={(checking, group, body) => (
-          <Gate kicker={`${kicker} · ${checking ? 3 : 2} of 3`} {...codeCopy(checking, group, replacing)}>
-            {body}
-          </Gate>
-        )}
-      />
-    );
-  }
 
   function gate() {
     switch (phase.p) {
@@ -493,17 +463,16 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
               <p />
             </Gate>
           );
-        if (phase.pin) return codeGate('Setup', false, (m) => create(phase.pin!, m), () => setPhase({ p: 'setup' }));
         return (
           <ChoosePin
             cancel="Back to sign-in"
             onCancel={() => void forget()}
-            onDone={(chosen) => setPhase({ p: 'setup', pin: chosen })}
+            onDone={create}
             wrap={(again, body) => (
               <Gate
-                kicker="Setup · 1 of 3"
+                kicker="Setup"
                 title={again ? 'Confirm your PIN.' : 'Create a 6-digit PIN.'}
-                text={again ? 'Repeat the same six digits to make sure they match.' : 'Use it to unlock Haven on this device. Next, save a recovery code in case you forget it.'}
+                text={again ? 'Repeat the same six digits.' : 'You’ll use it with your Google account to open Haven on any device. Pick one you’ll remember, because it can’t be looked up.'}
               >
                 {body}
               </Gate>
@@ -511,101 +480,105 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
           />
         );
       case 'waiting':
-        return <Waiting uid={uid} retry={() => create(phase.pin, phase.code)} />;
+        return <Waiting uid={uid} retry={() => create(phase.pin)} />;
       case 'locked':
         return (
           <Gate
             kicker={data!.offline ? 'Haven · Offline' : 'Haven · Locked'}
             title="Welcome back."
-            text={data!.offline ? 'You’re offline. Use the PIN for this device to open your local journal.' : 'Use your 6-digit PIN to unlock this device.'}
+            text={phase.note ?? (data!.offline ? 'You’re offline. Enter your PIN to open the copy on this device.' : 'Enter your 6-digit PIN to open your journal.')}
           >
-            <EnterPin
-              uid={uid}
-              store={store.current!}
-              slot={pin!}
-              onLocked={() => setPhase({ p: 'recover', note: 'Too many wrong tries, so this device’s PIN was removed. Choose another way to open your journal.' })}
-              onVk={async (vk) => setPhase({ p: 'open', journal: await openJournal(vk, data!) })}
-            />
-            <button className="btn ghost" onClick={() => setPhase({ p: 'recover' })}>
+            <EnterPin uid={uid} slots={data!.slots} onVk={async (vk) => setPhase({ p: 'open', journal: await openJournal(vk, data!) })} />
+            <button className="btn ghost" onClick={() => setPhase({ p: 'forgot' })}>
               Forgot PIN?
             </button>
+            {!data!.offline && (
+              <button className="btn ghost" onClick={() => void forget()}>
+                Switch account
+              </button>
+            )}
           </Gate>
         );
-      case 'recover':
+      case 'forgot':
         return (
-          <Recover
+          <ForgotPin
             uid={uid}
             slots={data!.slots}
-            newDevice={!pin}
             offline={data!.offline}
-            note={phase.note}
-            onVk={(vk, how) => setPhase({ p: 'newPin', vk, replaceCode: how === 'recovery' })}
-            onBack={() => (pin ? setPhase({ p: 'locked' }) : void forget())}
-            onRetry={() => void start()}
-            onDelete={() => setPhase({ p: 'delete' })}
+            onVk={(vk) => setPhase({ p: 'newPin', vk })}
+            onBack={() => setPhase({ p: 'locked' })}
+            onStartOver={() => setPhase({ p: 'delete', startOver: true })}
           />
         );
       case 'newPin':
-        if (phase.pin) return codeGate('Recovery', true, (m) => adopt(phase.vk, phase.pin!, m));
         return (
           <ChoosePin
             cancel="Cancel"
             onCancel={() => void start()}
-            onDone={async (chosen) => (phase.replaceCode ? setPhase({ ...phase, pin: chosen }) : adopt(phase.vk, chosen))}
+            onDone={async (chosen) => {
+              await changeSlots(uid, phase.vk, data!.vault.vkVersion, [pinMethod(chosen)], pinSlots(data!.slots));
+              await load();
+              setPhase({ p: 'open', journal: await openJournal(phase.vk, data!) });
+            }}
             wrap={(again, body) => (
-              <Gate
-                kicker={pin ? 'Haven · Reset PIN' : 'Haven · New device'}
-                title={again ? 'Confirm your PIN.' : pin ? 'Choose a new PIN.' : 'Set a PIN for this device.'}
-                text={again ? 'Repeat the same six digits to make sure they match.' : 'Only this device will use the new PIN. Your entries and other devices won’t change.'}
-              >
+              <Gate kicker="Haven" title={again ? 'Confirm your PIN.' : 'Choose a new PIN.'} text={again ? 'Repeat the same six digits.' : 'It works on all your devices.'}>
                 {body}
               </Gate>
             )}
           />
         );
       case 'rotate':
-        if (phase.vk && phase.pin)
-          return codeGate('New key', true, async (m) => {
-            const vk = await startRotation(uid, phase.vk!, data!.vault, data!.slots, [m]);
-            const v = (await loadVault(uid, store.current!))!;
-            await savePin(uid, store.current!, v.vault.vkVersion, vk, phase.pin!);
-            await load();
-            setPhase({ p: 'open', journal: await openJournal(vk, v) });
-          });
+        if (phase.vk)
+          return (
+            <ChoosePin
+              cancel="Cancel"
+              onCancel={() => void start()}
+              onDone={async (chosen) => {
+                const vk = await startRotation(uid, phase.vk!, data!.vault, data!.slots, [pinMethod(chosen)]);
+                setPhase({ p: 'open', journal: await openJournal(vk, (await load())!) });
+              }}
+              wrap={(again, body) => (
+                <Gate kicker="New key" title={again ? 'Confirm your PIN.' : 'Choose a new PIN.'} text={again ? 'Repeat the same six digits.' : 'Nothing changes until you finish.'}>
+                  {body}
+                </Gate>
+              )}
+            />
+          );
         return (
-          <Gate kicker="New key · 1 of 3" title="Confirm your PIN." text="You’ll keep this PIN on this device. Nothing changes until you finish.">
-            {pin && <EnterPin uid={uid} store={store.current!} slot={pin} label="Confirm PIN" onLocked={() => void start()} onVk={(vk, typed) => setPhase({ p: 'rotate', vk, pin: typed })} />}
+          <Gate kicker="New key" title="Confirm your current PIN." text="Then you’ll choose a new one.">
+            <EnterPin uid={uid} slots={data!.slots} label="Confirm PIN" onVk={(vk) => setPhase({ p: 'rotate', vk })} />
             <button className="btn ghost" onClick={() => void start()}>
               Cancel
             </button>
           </Gate>
         );
       case 'ready': {
-        const copy = {
-          first: { kicker: 'Haven · Ready', title: 'Your first blank page.', text: 'A single line is enough. You can add a picture or a recording whenever you like.' },
-          device: {
-            kicker: 'New device · Ready',
-            title: 'Your journal is here.',
-            text: 'Text and captions sync first, so search works offline. Photos and recordings load when you open them.',
-          },
-          pin: { kicker: 'Haven · Ready', title: 'Your new PIN is ready.', text: 'Your journal is unchanged. Use the new PIN next time you unlock this device.' },
-        }[phase.how];
         const enter = (write: boolean) => setPhase({ p: 'open', journal: phase.journal, write });
         return (
-          <Gate {...copy} art={phase.how === 'device' ? 'device' : 'plant'}>
-            {phase.how === 'first' && (
-              <button className="btn pri" onClick={() => enter(true)}>
-                Write an entry
-              </button>
-            )}
-            <button className={`btn ${phase.how === 'first' ? 'ghost' : 'pri'}`} onClick={() => enter(false)}>
-              {phase.how === 'first' ? 'Look around first' : 'Open journal'}
+          <Gate kicker="Haven · Ready" title="Your first blank page." text="A single line is enough. You can add a picture or a recording whenever you like." art="plant">
+            <button className="btn pri" onClick={() => enter(true)}>
+              Write an entry
+            </button>
+            <button className="btn ghost" onClick={() => enter(false)}>
+              Look around first
             </button>
           </Gate>
         );
       }
       case 'delete':
-        return <DeleteAccount uid={uid} onCancel={() => void start()} />;
+        return (
+          <DeleteAccount
+            uid={uid}
+            startOver={phase.startOver}
+            onCancel={() => void start()}
+            onErased={() => {
+              const s = store.current;
+              store.current = null;
+              s?.close();
+              void LocalStore.wipe(uid).then(() => start());
+            }}
+          />
+        );
       default:
         return null;
     }

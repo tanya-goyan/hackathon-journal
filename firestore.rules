@@ -77,7 +77,9 @@ service cloud.firestore {
       allow update: if owns(uid) && vaultShape()
         && request.resource.data.createdAt == resource.data.createdAt
         && (startsRotation() || endsRotation());
-      // No list and no delete. The deletion function removes this document.
+      // Lets people start over without a server. Once this document is gone, nothing else can be written.
+      allow delete: if owns(uid);
+      // No list.
 
       match /keySlots/{slotId} {
         function slotShape() {
@@ -110,17 +112,20 @@ service cloud.firestore {
         allow read: if owns(uid);
         allow create: if owns(uid) && envelope(uid, 524316) && firstRev();
         allow update: if owns(uid) && envelope(uid, 524316) && nextRev();
+        allow delete: if owns(uid);
       }
       match /journalCollections/{id} {
         allow read: if owns(uid);
         allow create: if owns(uid) && envelope(uid, 4124) && firstRev();
         allow update: if owns(uid) && envelope(uid, 4124) && nextRev();
+        allow delete: if owns(uid);
       }
       match /state/settings {
         allow read: if owns(uid);
         allow create: if owns(uid) && envelope(uid, 4124) && firstRev();
         allow update: if owns(uid) && envelope(uid, 4124) && nextRev()
           && request.resource.data.deleted == false;
+        allow delete: if owns(uid);
       }
     }
     // Encrypted media pieces, used only when the project has no Cloud Storage.

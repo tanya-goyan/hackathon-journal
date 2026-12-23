@@ -89,10 +89,10 @@ describe('vault', () => {
     await admin((d) => setDoc(doc(d, 'deletions/ann'), {}));
     await assertFails(setDoc(doc(db('ann'), 'users/ann'), vault()));
   });
-  it('cannot be listed, deleted, overwritten or have oldVks changed', async () => {
+  it('cannot be listed, overwritten, have oldVks changed or be deleted by someone else', async () => {
     const d = await setup();
     await assertFails(getDocs(collection(d, 'users')));
-    await assertFails(deleteDoc(doc(d, 'users/ann')));
+    await assertFails(deleteDoc(doc(db('bob'), 'users/ann')));
     await assertFails(setDoc(doc(d, 'users/ann'), vault()));
     await assertFails(updateDoc(doc(d, 'users/ann'), { oldVks: bytes(60), updatedAt: serverTimestamp() }));
   });
@@ -140,7 +140,7 @@ describe('entries', () => {
     for (const rev of [0, 1, 3]) await assertFails(setDoc(e, item({ rev })));
     await assertSucceeds(setDoc(e, item({ rev: 2 })));
     await assertFails(getDoc(doc(db('bob'), 'users/ann/entries/e')));
-    await assertFails(deleteDoc(e));
+    await assertFails(deleteDoc(doc(db('bob'), 'users/ann/entries/e')));
   });
   it('a deleted entry is empty and cannot be revived', async () => {
     const d = await setup();
@@ -149,6 +149,13 @@ describe('entries', () => {
     await assertFails(setDoc(e, item({ rev: 2, deleted: true })));
     await assertSucceeds(setDoc(e, item({ rev: 2, deleted: true, ct: bytes(0) })));
     await assertFails(setDoc(e, item({ rev: 3 })));
+  });
+  it('the owner can delete everything and start over', async () => {
+    const d = await setup();
+    await assertSucceeds(setDoc(doc(d, 'users/ann/entries/e'), item()));
+    for (const p of ['entries/e', 'keySlots/s1', 'state/settings']) await assertSucceeds(deleteDoc(doc(d, `users/ann/${p}`)));
+    await assertSucceeds(deleteDoc(doc(d, 'users/ann')));
+    await assertSucceeds(setDoc(doc(d, 'users/ann'), vault()));
   });
   it('nothing can be written once the vault is gone', async () => {
     const d = await setup();

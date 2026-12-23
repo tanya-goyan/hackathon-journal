@@ -478,11 +478,13 @@ export function Privacy() {
       <Header title="Privacy" />
       <div className="page col">
         <h1>What stays private</h1>
-        <p className="lead">Your journal is stored so that we can’t read it. You are still trusting the app code we send you.</p>
+        <p className="lead">Your journal is encrypted before it leaves this device, and your PIN is the key.</p>
         <h2>Encrypted on this device before it is stored</h2>
         <p>Headings, text, captions, transcripts, the dates you choose, collection names, photos, recordings, streaks and searches.</p>
         <h2>Still visible to the service</h2>
         <p>Your account email, when things are saved, how many entries and files you have, and their rough sizes. An entry written today is saved today, so the save time usually gives the date away.</p>
+        <h2>How strong is the PIN?</h2>
+        <p>It keeps out anyone who picks up your device or gets into your Google account. It is not strong enough to stop someone who has a copy of the database and time to try every number.</p>
         <h2>Good to know</h2>
         <p>Browser extensions with access to this page can read what is on screen. If you turn on transcription, some browsers send live audio to their maker.</p>
       </div>

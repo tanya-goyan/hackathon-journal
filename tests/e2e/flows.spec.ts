@@ -49,30 +49,17 @@ async function saveCode(page: Page): Promise<string> {
   return groups.join('-');
 }
 
-async function setUp(page: Page, email: string): Promise<string> {
+/** Google, then a PIN. Nothing else is asked. */
+async function setUp(page: Page, email: string) {
   await signIn(page, email);
   await choosePin(page);
-  const code = await saveCode(page);
   await page.getByRole('button', { name: 'Look around first' }).click();
   await expect(page.getByText('What would you like to remember?')).toBeVisible();
-  return code;
 }
 
 async function unlock(page: Page, pin = PIN) {
   await page.getByLabel('6-digit PIN').fill(pin);
   await expect(page.getByRole('button', { name: 'Write', exact: true })).toBeVisible();
-}
-
-/** Uses the recovery code, sets a PIN and returns the replacement code. */
-async function recover(page: Page, code: string, pin = PIN): Promise<string> {
-  await page.getByRole('button', { name: 'Use a recovery code' }).click();
-  await page.getByLabel('Recovery code').fill(code);
-  await page.getByRole('button', { name: 'Verify code' }).click();
-  await choosePin(page, pin);
-  const next = await saveCode(page);
-  await page.getByRole('button', { name: 'Open journal' }).click();
-  await expect(page.getByRole('button', { name: 'Write', exact: true })).toBeVisible();
-  return next;
 }
 
 const body = (page: Page) => page.getByLabel('Journal text');
@@ -91,19 +78,20 @@ async function openMenu(page: Page, item: string) {
 async function synced(page: Page) {
   await openMenu(page, 'Settings');
   await expect(page.getByRole('button', { name: /^Storage & sync/ })).toContainText('Up to date', { timeout: 30_000 });
-  await page.getByRole('button', { name: 'Back' }).click();
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
 }
 const daysAgo = (k: number) => {
   const d = new Date();
   d.setDate(d.getDate() - k);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
-async function secondDevice(browser: Browser, email: string, code: string): Promise<[BrowserContext, Page, string]> {
+/** A fresh browser: same Google account, same PIN. */
+async function secondDevice(browser: Browser, email: string): Promise<[BrowserContext, Page]> {
   const c = await browser.newContext();
   const p = await c.newPage();
   await signIn(p, email);
-  await expect(p.getByText('Open your journal here.')).toBeVisible();
-  return [c, p, await recover(p, code, '907351')];
+  await unlock(p);
+  return [c, p];
 }
 
 /** A small JPEG with a fake GPS EXIF block added. */
@@ -131,7 +119,6 @@ test('PIN setup, wrong PIN, lock, theme and page security', async ({ page }) => 
   await page.getByLabel('Repeat your PIN').fill('111222');
   await expect(page.getByText(/didn’t match/)).toBeVisible();
   await page.getByLabel('Repeat your PIN').fill(PIN);
-  await saveCode(page);
   await page.getByRole('button', { name: 'Write an entry' }).click();
   await body(page).fill('Hello garden');
   await done(page);
@@ -142,7 +129,7 @@ test('PIN setup, wrong PIN, lock, theme and page security', async ({ page }) => 
   await expect(page.getByText('Welcome back.')).toBeVisible();
   await expect(page.getByText('Hello garden')).toHaveCount(0);
   await page.getByLabel('6-digit PIN').fill('482914');
-  await expect(page.getByText(/9 tries left/)).toBeVisible();
+  await expect(page.getByText('That PIN didn’t match. Try again.')).toBeVisible();
   await unlock(page);
   await expect(page.getByText('Hello garden')).toBeVisible();
   const loaded = await page.evaluate(() => performance.getEntriesByType('resource').map((x) => x.name));
@@ -151,61 +138,78 @@ test('PIN setup, wrong PIN, lock, theme and page security', async ({ page }) => 
   expect(bad).toEqual([]);
 });
 
-test('ten wrong PINs remove the PIN, and the recovery code gets back in once', async ({ page }) => {
-  const code = await setUp(page, newEmail());
-  await write(page, 'Keep me', 'Still here');
+test('the PIN opens the journal in a new browser, and after signing out', async ({ page, browser }) => {
+  const email = newEmail();
+  await setUp(page, email);
+  await write(page, 'Everywhere', 'Same PIN');
   await synced(page);
-  await page.reload();
-  for (let left = 9; left >= 1; left--) {
-    await page.getByLabel('6-digit PIN').fill('000001');
-    await expect(page.getByText(new RegExp(`${left} (try|tries) left`))).toBeVisible();
-  }
-  await page.getByLabel('6-digit PIN').fill('000001');
-  await expect(page.getByText(/Too many wrong tries/)).toBeVisible();
-  await page.reload();
-  await expect(page.getByLabel('6-digit PIN')).toHaveCount(0);
-
-  await page.getByRole('button', { name: 'Use a recovery code' }).click();
-  await page.getByLabel('Recovery code').fill(code.slice(0, -1) + (code.endsWith('7') ? '8' : '7'));
-  await page.getByRole('button', { name: 'Verify code' }).click();
-  await expect(page.getByText(/typing mistake/)).toBeVisible();
-  await page.getByRole('button', { name: 'Try another way' }).click();
-  const next = await recover(page, code, '593817');
-  expect(next).not.toBe(code);
-  await expect(page.getByText('Keep me')).toBeVisible();
-
-  await page.reload();
-  await page.getByRole('button', { name: 'Forgot PIN?' }).click();
-  await page.getByRole('button', { name: 'Use a recovery code' }).click();
-  await page.getByLabel('Recovery code').fill(code);
-  await page.getByRole('button', { name: 'Verify code' }).click();
-  await expect(page.getByText(/didn’t open your journal/)).toBeVisible();
+  const [ctx, two] = await secondDevice(browser, email);
+  await expect(two.getByText('Everywhere')).toBeVisible();
+  await ctx.close();
+  await openMenu(page, 'Settings');
+  await page.getByRole('button', { name: /^Sign out/ }).click();
+  await page.getByRole('button', { name: 'Sign out and clear local copies' }).click();
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await unlock(page);
+  await expect(page.getByText('Everywhere')).toBeVisible();
 });
 
-test('a recovery passkey resets a forgotten PIN, and the PIN can be changed', async ({ page }) => {
+test('forgot PIN without a backup: start over', async ({ page }) => {
+  await setUp(page, newEmail());
+  await write(page, 'Old words', 'Soon gone');
+  await synced(page);
+  await page.reload();
+  await page.getByRole('button', { name: 'Forgot PIN?' }).click();
+  await page.getByRole('button', { name: 'Start over' }).click();
+  await page.getByLabel(/Type DELETE/).fill('DELETE');
+  await page.getByRole('button', { name: 'Delete and start over' }).click();
+  await choosePin(page, '739104');
+  await page.getByRole('button', { name: 'Look around first' }).click();
+  await expect(page.getByText('What would you like to remember?')).toBeVisible();
+  await expect(page.getByText('Old words')).toHaveCount(0);
+  await write(page, 'New words', 'Fresh');
+  await synced(page);
+  await page.reload();
+  await unlock(page, '739104');
+  await expect(page.getByText('New words')).toBeVisible();
+});
+
+test('change PIN, then recover with an optional code or passkey', async ({ page }) => {
   await virtualPasskey(page);
   await setUp(page, newEmail());
-  await write(page, 'Passkey note', 'Safe');
+  await write(page, 'Kept', 'Safe');
   await synced(page);
   await openMenu(page, 'Settings');
   await page.getByRole('button', { name: /^Privacy & unlock/ }).click();
-  await page.getByRole('button', { name: /^Recovery passkey/ }).click();
-  await page.getByLabel('6-digit PIN').fill(PIN);
-  await page.getByRole('button', { name: 'Create passkey' }).click();
-  await expect(page.getByText('Passkey added')).toBeVisible();
   await page.getByRole('button', { name: /^Change PIN/ }).click();
   await page.getByLabel('6-digit PIN').fill(PIN);
   await choosePin(page, '739104');
-  await expect(page.getByText('PIN changed on this device')).toBeVisible();
+  await expect(page.getByText('PIN changed')).toBeVisible();
+  await page.getByRole('button', { name: /^Backup code/ }).click();
+  await page.getByLabel('6-digit PIN').fill('739104');
+  const code = await saveCode(page);
+  await expect(page.getByText('Backup code saved')).toBeVisible();
+  await page.getByRole('button', { name: /^Passkey/ }).click();
+  await page.getByLabel('6-digit PIN').fill('739104');
+  await page.getByRole('button', { name: 'Create passkey' }).click();
+  await expect(page.getByText('Passkey added')).toBeVisible();
+
+  await page.reload();
+  await page.getByLabel('6-digit PIN').fill(PIN);
+  await expect(page.getByText('That PIN didn’t match. Try again.')).toBeVisible();
+  await page.getByRole('button', { name: 'Forgot PIN?' }).click();
+  await page.getByLabel('Backup code').fill(code);
+  await page.getByRole('button', { name: 'Use backup code' }).click();
+  await choosePin(page, '260485');
+  await expect(page.getByText('Kept')).toBeVisible();
+
   await page.reload();
   await page.getByRole('button', { name: 'Forgot PIN?' }).click();
   await page.getByRole('button', { name: 'Use a passkey' }).click();
-  await choosePin(page, '260485');
-  await expect(page.getByText('Your new PIN is ready.')).toBeVisible();
-  await page.getByRole('button', { name: 'Open journal' }).click();
-  await expect(page.getByText('Passkey note')).toBeVisible();
+  await choosePin(page, '618203');
+  await expect(page.getByText('Kept')).toBeVisible(); // The new PIN is saved.
   await page.reload();
-  await unlock(page, '260485');
+  await unlock(page, '618203');
 });
 
 test('video, undo and redo', async ({ page }) => {
@@ -281,7 +285,7 @@ test('photo loses its metadata, syncs to a second device, and nothing readable i
   const email = newEmail();
   const sent: string[] = [];
   page.on('request', (r) => sent.push(r.url() + (r.postDataBuffer()?.toString('latin1') ?? '')));
-  const code = await setUp(page, email);
+  await setUp(page, email);
   await page.getByRole('button', { name: 'Write', exact: true }).click();
   await body(page).fill(`${MARK}-body`);
   await page.getByLabel('Heading').fill(`${MARK}-heading`);
@@ -291,7 +295,7 @@ test('photo loses its metadata, syncs to a second device, and nothing readable i
   await done(page);
   await synced(page);
 
-  const [ctx, two] = await secondDevice(browser, email, code);
+  const [ctx, two] = await secondDevice(browser, email);
   await two.getByText(`${MARK}-heading`).click();
   await expect(two.getByRole('img', { name: `${MARK}-caption` })).toBeVisible();
   const photo = await two.getByRole('img', { name: `${MARK}-caption` }).evaluate(async (i: HTMLImageElement) => {
@@ -336,10 +340,10 @@ test('photo loses its metadata, syncs to a second device, and nothing readable i
 
 test('two devices editing offline lose no text', async ({ page, context, browser }) => {
   const email = newEmail();
-  const code = await setUp(page, email);
+  await setUp(page, email);
   await write(page, 'Shared', 'Original');
   await synced(page);
-  const [ctx, two] = await secondDevice(browser, email, code);
+  const [ctx, two] = await secondDevice(browser, email);
   await expect(two.getByText('Shared')).toBeVisible();
 
   await context.setOffline(true);
@@ -431,32 +435,25 @@ test('export opens without the app and matches', async ({ page }) => {
   expect(jpg.toString('latin1')).not.toContain('GPS-SECRET');
 });
 
-test('changing the journal key keeps entries and locks out the old code', async ({ page, browser }) => {
+test('changing the journal key keeps entries and locks out the old PIN', async ({ page, browser }) => {
   const email = newEmail();
-  const first = await setUp(page, email);
+  await setUp(page, email);
   await write(page, 'Before the change', 'Old words');
   await synced(page);
-  const [ctx, two, second] = await secondDevice(browser, email, first);
-  await page.reload();
-  await unlock(page);
+  const [ctx, two] = await secondDevice(browser, email);
   await openMenu(page, 'Settings');
   await page.getByRole('button', { name: /^Privacy & unlock/ }).click();
   await page.getByRole('button', { name: /^Change the journal key/ }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByLabel('6-digit PIN').fill(PIN);
-  const third = await saveCode(page);
+  await choosePin(page, '739104');
   await expect(page.getByText('Before the change')).toBeVisible();
   await expect(page.getByText(/Moving your journal/)).toHaveCount(0, { timeout: 30_000 });
-  await page.reload();
-  await unlock(page);
 
   await expect(two.getByText(/journal key was changed/)).toBeVisible({ timeout: 30_000 });
-  await two.getByRole('button', { name: 'Use a recovery code' }).click();
-  await two.getByLabel('Recovery code').fill(second);
-  await two.getByRole('button', { name: 'Verify code' }).click();
-  await expect(two.getByText(/didn’t open your journal/)).toBeVisible();
-  await two.getByRole('button', { name: 'Try another way' }).click();
-  await recover(two, third, '618203');
+  await two.getByLabel('6-digit PIN').fill(PIN);
+  await expect(two.getByText('That PIN didn’t match. Try again.')).toBeVisible();
+  await unlock(two, '739104');
   await expect(two.getByText('Before the change')).toBeVisible();
   await ctx.close();
 });

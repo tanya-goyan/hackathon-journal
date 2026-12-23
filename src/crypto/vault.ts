@@ -183,39 +183,15 @@ export async function decodeRecovery(input: string): Promise<Bytes | null> {
   return (await checksum(raw)) === s.slice(26) ? raw : null;
 }
 
-/* ---------- device PIN ---------- */
+/* ---------- PIN ---------- */
 
 /**
- * A PIN is short, so it never leaves this device and never protects anything on its
- * own. The vault key is wrapped twice: by a key from the PIN, then by a random device
- * key the browser will not export. Someone with only the server's data has nothing to
- * guess against. Someone who copies this browser's files could still try every PIN.
+ * The PIN opens the journal on any device, so the key it wraps is stored online.
+ * Argon2id makes each guess slow, but six digits are only a million guesses: someone
+ * holding a copy of the database could work it out. That is a deliberate trade for
+ * simplicity. A recovery code or passkey does not have this weakness, but the PIN does.
  */
-export interface PinSlot {
-  kv: number;
-  salt: Bytes;
-  kdf: Kdf;
-  device: CryptoKey;
-  ct: Bytes;
-  /** Wrong tries in a row. */
-  misses: number;
-}
-export const MAX_PIN_TRIES = 10;
-
-const pinAad = (uid: string, kv: number) => `journal/v1/pin|${uid}|${kv}`;
-const pinKey = (pin: string, salt: Bytes, kdf: Kdf) => slotKey('passphrase', utf8(`pin:${pin}`), salt, kdf);
-
-export async function createPinSlot(uid: string, kv: number, vk: Bytes, pin: string, kdf = DEFAULT_KDF): Promise<PinSlot> {
-  const salt = randomBytes(32);
-  const device = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-  const inner = await seal(await pinKey(pin, salt, kdf), vk, pinAad(uid, kv));
-  return { kv, salt, kdf, device, ct: await seal(device, inner, pinAad(uid, kv)), misses: 0 };
-}
-
-export async function openPinSlot(uid: string, s: PinSlot, pin: string): Promise<Bytes> {
-  const inner = await open(s.device, s.ct, pinAad(uid, s.kv));
-  return open(await pinKey(pin, s.salt, s.kdf), inner, pinAad(uid, s.kv));
-}
+export const pinSecret = (pin: string): Bytes => utf8(`pin:${pin}`);
 
 /** Returns a problem to show the user, or null when the PIN is acceptable. */
 export function pinProblem(pin: string): string | null {

@@ -1,9 +1,8 @@
 /** PIN, recovery code and passkey screens, following the mock's sign-in flows. */
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { DecryptError, type Bytes } from '../crypto/core';
-import { pinProblem, type PinSlot, type Slot } from '../crypto/vault';
+import { pinProblem, type Slot } from '../crypto/vault';
 import { errorCode } from '../data/cloud';
-import type { LocalStore } from '../data/local';
 import { PasskeyError, passkeyOptions } from '../data/passkey';
 import { PinError, recoveryMethod, unlockWithPasskey, unlockWithPin, unlockWithRecovery, type Method } from '../data/vaultOps';
 import { Gate } from '../shared/gate';
@@ -16,14 +15,11 @@ export const deviceName = () => {
 };
 
 export const problem = (e: unknown): string => {
-  if (e instanceof PinError)
-    return e.left > 0
-      ? `That PIN didn’t match. ${e.left} ${e.left === 1 ? 'try' : 'tries'} left.`
-      : 'Too many wrong tries, so this device’s PIN was removed. Use a recovery option.';
+  if (e instanceof PinError) return 'That PIN didn’t match. Try again.';
   if (e instanceof PasskeyError)
     return e.reason === 'cancelled'
       ? `The passkey prompt was closed, blocked or timed out. Nothing changed. (${e.detail})`
-      : `This passkey can’t open your journal here. Use your recovery code instead. (${e.detail})`;
+      : `This passkey can’t open your journal here. Use your PIN instead. (${e.detail})`;
   if (e instanceof DecryptError) return 'That didn’t open your journal. Your entries haven’t changed.';
   return `Something went wrong (${errorCode(e)}). Please try again.`;
 };
@@ -82,18 +78,16 @@ function PinInput(p: { label: string; value: string; onChange: (v: string) => vo
   );
 }
 
-/** Asks for this device's PIN and hands back the vault key. */
-export function EnterPin(p: { uid: string; store: LocalStore; slot: PinSlot; label?: string; onVk: (vk: Bytes, pin: string) => Promise<void> | void; onLocked?: () => void }) {
+/** Asks for the PIN and hands back the vault key. */
+export function EnterPin(p: { uid: string; slots: Slot[]; label?: string; onVk: (vk: Bytes, pin: string) => Promise<void> | void }) {
   const [pin, setPin] = useState('');
   const t = useTask();
   const submit = (value: string) =>
     void t.run(async () => {
       try {
-        const vk = await unlockWithPin(p.uid, p.store, p.slot, value);
-        await p.onVk(vk, value);
+        await p.onVk(await unlockWithPin(p.uid, p.slots, value), value);
       } catch (e) {
         setPin('');
-        if (e instanceof PinError && e.left <= 0) p.onLocked?.();
         throw e;
       }
     });
@@ -222,7 +216,7 @@ export function SaveCode(p: {
       false,
       2,
       <div className="col">
-        <ol className="groups" id="code" aria-label="Recovery code">
+        <ol className="groups" id="code" aria-label="Backup code">
           {groups.map((g, i) => (
             <li key={i}>
               <small>{i + 1}</small>
@@ -283,128 +277,78 @@ export function SaveCode(p: {
   );
 }
 
-export const codeCopy = (checking: boolean, group: 2 | 5, replacing: boolean) =>
+export const codeCopy = (checking: boolean, group: 2 | 5) =>
   checking
-    ? { title: 'Check your copy.', text: `Choose group ${group} from your saved code.` }
-    : {
-        title: replacing ? 'Save your new code.' : 'Save your recovery code.',
-        text: `Keep a copy outside Haven. If you lose every unlock method and this code, nobody can recover your journal.${
-          replacing ? ' Confirm this copy to replace the old code.' : ''
-        }`,
-      };
+    ? { title: 'Check your copy', text: `Choose group ${group} from your saved code.` }
+    : { title: 'Your backup code', text: 'Keep a copy outside Haven. It opens your journal if you forget your PIN.' };
 
-/* ---------- getting back in ---------- */
+/* ---------- forgotten PIN ---------- */
 
-/** "Forgot your PIN?" and "Open your journal here." Hands back the vault key once access is proven. */
-export function Recover(p: {
-  uid: string;
-  slots: Slot[];
-  newDevice: boolean;
-  offline: boolean;
-  note?: string;
-  onVk: (vk: Bytes, how: 'passkey' | 'recovery') => void;
-  onBack: () => void;
-  onRetry: () => void;
-  onDelete: () => void;
-}) {
-  const [step, setStep] = useState<'choose' | 'code' | 'stuck'>('choose');
+/** Uses a backup if there is one. Otherwise the only way on is to start over. */
+export function ForgotPin(p: { uid: string; slots: Slot[]; offline: boolean; onVk: (vk: Bytes) => void; onBack: () => void; onStartOver: () => void }) {
   const [code, setCode] = useState('');
   const t = useTask();
-  const kicker = p.newDevice ? 'Haven · New device' : 'Haven · Recovery';
+  const hasCode = p.slots.some((s) => s.type === 'recovery');
+  const hasPasskey = passkeyOptions(p.slots).length > 0;
   const back = (
-    <button
-      type="button"
-      className="btn ghost"
-      onClick={() => {
-        setStep('choose');
-        t.setError('');
-      }}
-    >
-      Try another way
+    <button type="button" className="btn ghost" onClick={p.onBack}>
+      Back to PIN
     </button>
   );
-
-  if (step === 'code') {
-    const submit = (e: FormEvent) => {
-      e.preventDefault();
-      void t.run(async () => {
-        const vk = await unlockWithRecovery(p.uid, p.slots, code);
-        if (!vk) return t.setError('That code has a typing mistake. Check each group.');
-        p.onVk(vk, 'recovery');
-      });
-    };
-    return (
-      <Gate kicker={kicker} title="Use your recovery code." text="After setting a PIN, you’ll save a replacement code. Your old code will stop working.">
-        <form onSubmit={submit} className="col">
-          <label className="lab" htmlFor="rcode">
-            Recovery code
-          </label>
-          <div className="field">
-            <input id="rcode" type="text" autoFocus autoComplete="off" autoCapitalize="characters" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value)} />
-          </div>
-          <Err>{t.error}</Err>
-          <button className="btn pri" disabled={t.busy || !code.trim()}>
-            Verify code
-          </button>
-          {back}
-        </form>
-      </Gate>
-    );
-  }
-  if (step === 'stuck')
-    return (
-      <Gate
-        kicker="Haven · Recovery"
-        title="Look for a saved copy."
-        text="Check your passkey manager or your recovery code. Without one of these, Haven can’t recover your journal. Google sign-in alone isn’t enough."
-      >
-        <button className="btn pri" onClick={() => setStep('choose')}>
-          Back to recovery
-        </button>
-        <button className="btn ghost danger" onClick={p.onDelete}>
-          Delete this journal and start over
-        </button>
-      </Gate>
-    );
   if (p.offline)
     return (
-      <Gate kicker="Haven · Offline" title={p.newDevice ? 'You’re offline.' : 'Forgot your PIN?'} text="Your journal is safe. Reconnect to recover access.">
-        <button className="btn pri" onClick={p.onRetry}>
-          Try again
+      <Gate kicker="Haven · Offline" title="Forgot your PIN?" text="Your journal is safe. Reconnect first, then try again.">
+        {back}
+      </Gate>
+    );
+  if (!hasCode && !hasPasskey)
+    return (
+      <Gate
+        kicker="Haven"
+        title="Forgot your PIN?"
+        text="Your PIN can’t be looked up, because it’s what locks your entries. Try once more, or start a new journal. Starting over deletes what you wrote."
+      >
+        <button className="btn pri" onClick={p.onBack}>
+          Try my PIN again
         </button>
-        <button className="btn ghost" onClick={p.onBack}>
-          Back
+        <button className="btn ghost danger" onClick={p.onStartOver}>
+          Start over
         </button>
       </Gate>
     );
-  const hasPasskey = passkeyOptions(p.slots).length > 0;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void t.run(async () => {
+      const vk = await unlockWithRecovery(p.uid, p.slots, code);
+      if (!vk) return t.setError('That code has a typing mistake. Check each group.');
+      p.onVk(vk);
+    });
+  };
   return (
-    <Gate
-      kicker={kicker}
-      art={p.newDevice ? 'device' : 'lock'}
-      title={p.newDevice ? 'Open your journal here.' : 'Forgot your PIN?'}
-      text={
-        p.note ??
-        (p.newDevice
-          ? 'Each device has its own PIN. Verify access before choosing one here.'
-          : 'Choose a way to open your journal before setting a new PIN. Signing in alone can’t reset it.')
-      }
-    >
+    <Gate kicker="Haven" title="Forgot your PIN?" text="Use the backup you added in Settings, then choose a new PIN.">
       {hasPasskey && (
-        <button className="btn pri" disabled={t.busy} onClick={() => void t.run(async () => p.onVk(await unlockWithPasskey(p.uid, p.slots), 'passkey'))}>
+        <button className="btn pri" disabled={t.busy} onClick={() => void t.run(async () => p.onVk(await unlockWithPasskey(p.uid, p.slots)))}>
           Use a passkey
         </button>
       )}
-      <button className={`btn ${hasPasskey ? '' : 'pri'}`} onClick={() => setStep('code')}>
-        Use a recovery code
-      </button>
-      <button className="btn ghost" onClick={() => setStep('stuck')}>
-        I can’t use any of these
-      </button>
-      <button className="btn ghost" onClick={p.onBack}>
-        {p.newDevice ? 'Back to sign-in' : 'Back to PIN'}
-      </button>
+      {hasCode && (
+        <form onSubmit={submit} className="col">
+          <label className="lab" htmlFor="rcode">
+            Backup code
+          </label>
+          <div className="field">
+            <input id="rcode" type="text" autoComplete="off" autoCapitalize="characters" spellCheck={false} value={code} onChange={(e) => setCode(e.target.value)} />
+          </div>
+          <button className={`btn ${hasPasskey ? '' : 'pri'}`} disabled={t.busy || !code.trim()}>
+            Use backup code
+          </button>
+        </form>
+      )}
       <Err>{t.error}</Err>
+      {back}
+      <button className="btn ghost danger" onClick={p.onStartOver}>
+        Start over
+      </button>
     </Gate>
   );
 }

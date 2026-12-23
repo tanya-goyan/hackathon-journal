@@ -1,11 +1,10 @@
 /** Settings, privacy and unlock, storage and sync, sign-out. Follows the mock. */
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Bytes } from '../crypto/core';
-import type { PinSlot } from '../crypto/vault';
 import { buildExport, download } from '../data/export';
-import type { LocalStore, VaultRow } from '../data/local';
+import type { VaultRow } from '../data/local';
 import { FREE_PLAN } from '../data/mediaStore';
-import { changeSlots, MAX_SLOTS, passkeyMethod, savePin } from '../data/vaultOps';
+import { changeSlots, MAX_SLOTS, passkeyMethod, pinMethod, pinSlots } from '../data/vaultOps';
 import type { Journal } from '../data/journal';
 import { Chevron, type Theme } from '../shared/gate';
 import { ChoosePin, codeCopy, deviceName, EnterPin, SaveCode, useTask } from './access';
@@ -112,7 +111,7 @@ function SignOutDialog({ onSignOut }: { onSignOut: () => void }) {
       <p role="status">
         {held
           ? `${pending ? `${plural(pending, 'change')} ${pending === 1 ? 'isn’t' : 'aren’t'} confirmed in the cloud.` : 'Haven can’t verify your cloud copies while offline.'} Nothing will be cleared. Lock instead to keep working later.`
-          : 'All changes are synced. Signing out clears the copies and the PIN on this device, not your cloud journal. You’ll need your recovery code or passkey to open it here again.'}
+          : 'All changes are synced. Signing out clears the copies on this device, not your cloud journal. Sign in again and enter your PIN to get back.'}
       </p>
       {held
         ? online && !syncing && (
@@ -146,7 +145,7 @@ export function Settings({ onSignOut, onDelete }: { onSignOut: () => void; onDel
         <h1>Settings</h1>
         <p className="sub">Personalize this device.</p>
         <h2>Journal</h2>
-        <Option title="Privacy & unlock" hint="Device PIN, recovery and auto-lock" onClick={() => ui.go({ v: 'security' })} />
+        <Option title="Privacy & unlock" hint="PIN, backup and auto-lock" onClick={() => ui.go({ v: 'security' })} />
         <Option title="Storage & sync" hint="Local copies and pending changes" value={syncText(j)} onClick={() => ui.go({ v: 'storage' })} />
         <div className="optionRow appearance">
           <span>
@@ -187,7 +186,7 @@ export function Settings({ onSignOut, onDelete }: { onSignOut: () => void; onDel
         <h2>Account</h2>
         <Option title="Lock now" hint="Clear this screen until you enter your PIN" onClick={ui.lock} />
         <Option title="Sign out" hint="Review local files before signing out" onClick={() => ui.dialog(<SignOutDialog onSignOut={onSignOut} />)} />
-        {!FREE_PLAN && <Option title="Delete account" hint="Removes everything, for good" onClick={onDelete} />}
+        <Option title="Delete account" hint="Removes everything, for good" onClick={onDelete} />
       </div>
     </>
   );
@@ -195,8 +194,6 @@ export function Settings({ onSignOut, onDelete }: { onSignOut: () => void; onDel
 
 export interface SecurityProps {
   data: VaultRow;
-  store: LocalStore;
-  pin: PinSlot | null;
   reload: () => Promise<void>;
   onRotate: () => void;
 }
@@ -209,7 +206,7 @@ function AfterPin(p: SecurityProps & { title: string; next: (vk: Bytes, pin: str
   return (
     <Dialog title="Confirm your current PIN">
       <p className="sub">Verify access before you {p.title}.</p>
-      {p.pin && <EnterPin uid={ui.uid} store={p.store} slot={p.pin} label="Confirm PIN" onLocked={ui.lock} onVk={(vk, pin) => setBody(p.next(vk, pin))} />}
+      <EnterPin uid={ui.uid} slots={p.data.slots} label="Confirm PIN" onVk={(vk, pin) => setBody(p.next(vk, pin))} />
       <button className="btn ghost" onClick={() => ui.dialog(null)}>
         Cancel
       </button>
@@ -221,9 +218,9 @@ function AddPasskey({ email, onDone }: { email: string; onDone: (m: Awaited<Retu
   const { dialog } = useUi();
   const t = useTask();
   return (
-    <Dialog title="Add a recovery passkey">
+    <Dialog title="Add a passkey">
       <p className="sub">
-        A passkey can help you recover your journal if you forget your PIN. You’ll be asked twice: once to create it and once to test it.
+        A passkey opens your journal if you forget your PIN. You’ll be asked twice: once to create it and once to test it.
       </p>
       <p className="err" role="alert">
         {t.error}
@@ -246,6 +243,7 @@ export function Security(p: SecurityProps) {
   const online = j.status.online;
   const { slots, vault } = p.data;
   const passkeys = slots.filter((s) => s.type === 'passkey');
+  const hasCode = slots.some((s) => s.type === 'recovery');
 
   useEffect(() => {
     void Promise.all(passkeys.map(async (s) => [s.id, await j.slotLabel(s)] as const)).then((x) => setLabels(Object.fromEntries(x)));
@@ -264,23 +262,24 @@ export function Security(p: SecurityProps) {
       <Header title="Settings" back={() => ui.go({ v: 'settings' })} right={<span />} />
       <div className="page preferences">
         <h1>Privacy & unlock</h1>
-        <p className="sub">Signing in finds the journal. Unlocking makes it readable.</p>
-        <h2>Unlock methods</h2>
+        <p className="sub">Your Google account finds the journal. Your PIN opens it, on any device.</p>
+        <h2>PIN</h2>
         <Option
           title="Change PIN"
-          hint="Only on this device"
+          hint="The new PIN works on all your devices"
+          disabled={!online}
           onClick={() =>
-            ask('change the PIN on this device', (vk) => (
+            ask('change your PIN', (vk) => (
               <ChoosePin
                 cancel="Cancel"
                 onCancel={() => ui.dialog(null)}
                 onDone={async (pin) => {
-                  await savePin(ui.uid, p.store, vault.vkVersion, vk, pin);
-                  await finish(vk, 'PIN changed on this device');
+                  await changeSlots(ui.uid, vk, vault.vkVersion, [pinMethod(pin)], pinSlots(slots));
+                  await finish(vk, 'PIN changed');
                 }}
                 wrap={(again, body) => (
                   <Dialog key={String(again)} title={again ? 'Confirm your PIN' : 'Choose a new PIN'}>
-                    <p className="sub">{again ? 'Repeat the same six digits.' : 'Your entries and other devices won’t change.'}</p>
+                    <p className="sub">{again ? 'Repeat the same six digits.' : 'Your entries won’t change.'}</p>
                     {body}
                   </Dialog>
                 )}
@@ -288,19 +287,20 @@ export function Security(p: SecurityProps) {
             ))
           }
         />
+        <h2>Backup, if you want one</h2>
         <Option
-          title="New recovery code"
-          hint="The old code stops working"
+          title={hasCode ? 'New backup code' : 'Backup code'}
+          hint={hasCode ? 'The old code stops working' : 'Opens your journal if you forget your PIN'}
           disabled={!online}
           onClick={() =>
-            ask('replace your recovery code', (vk) => (
+            ask('save a backup code', (vk) => (
               <SaveCode
                 onDone={async (m) => {
                   await changeSlots(ui.uid, vk, vault.vkVersion, [m], slots.filter((s) => s.type === 'recovery'));
-                  await finish(vk, 'New recovery code saved');
+                  await finish(vk, 'Backup code saved');
                 }}
                 wrap={(checking, group, body) => {
-                  const c = codeCopy(checking, group, true);
+                  const c = codeCopy(checking, group);
                   return (
                     <Dialog key={String(checking)} title={c.title}>
                       <p className="sub">{c.text}</p>
@@ -313,8 +313,8 @@ export function Security(p: SecurityProps) {
           }
         />
         <Option
-          title="Recovery passkey"
-          hint={passkeys.length ? 'Add another backup way to unlock' : 'Add a backup way to unlock'}
+          title="Passkey"
+          hint={passkeys.length ? 'Add another one' : 'Fingerprint or screen lock, if you forget your PIN'}
           disabled={!online || slots.length >= MAX_SLOTS}
           onClick={() =>
             ask('add a passkey', (vk) => (
@@ -332,7 +332,7 @@ export function Security(p: SecurityProps) {
           <div className="optionRow" key={s.id}>
             <span>
               <b>{labels[s.id] || 'Passkey'}</b>
-              <small>Can recover your journal</small>
+              <small>Can open your journal</small>
             </span>
             <button
               className="btn ghost danger"
@@ -370,13 +370,13 @@ export function Security(p: SecurityProps) {
         />
         <Option
           title="Change the journal key"
-          hint="If a device or recovery code may be in someone else’s hands"
+          hint="If someone else may have your PIN or an unlocked device"
           disabled={!online || j.status.pending > 0 || j.status.rotating}
           value={j.status.rotating ? 'In progress' : undefined}
           onClick={() =>
             ui.dialog(
               <Confirm title="Change the journal key?" yes="Continue" onYes={p.onRotate}>
-                Your entries are locked with a new key. Your recovery code and passkeys stop working, and other devices must recover access. You’ll save a new code now.
+                Your entries are locked with a new key, and you choose a new PIN. Any backup code or passkey stops working, so add new ones afterwards.
               </Confirm>,
             )
           }

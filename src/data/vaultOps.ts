@@ -1,17 +1,24 @@
 /** Vault setup, unlock, recovery, unlock methods and rotation (plan section 4.3). */
-import { collection, getDocFromServer, getDocsFromServer, serverTimestamp, writeBatch, type WriteBatch } from 'firebase/firestore';
+import {
+  collection,
+  deleteDoc,
+  getDocFromServer,
+  getDocsFromServer,
+  limit,
+  query,
+  serverTimestamp,
+  writeBatch,
+  type WriteBatch,
+} from 'firebase/firestore';
 import { docAad, DecryptError, randomBytes, sealJson, toB64, type Bytes } from '../crypto/core';
 import {
   createSlot,
   decodeRecovery,
   deriveKeys,
   encodeRecovery,
-  createPinSlot,
-  MAX_PIN_TRIES,
-  openPinSlot,
   openSlot,
+  pinSecret,
   wrapOldVks,
-  type PinSlot,
   type Slot,
   type SlotType,
 } from '../crypto/vault';
@@ -53,6 +60,8 @@ export async function passkeyMethod(email: string, label: string): Promise<Metho
   const { id, salt, secret } = await createPasskey(email);
   return { type: 'passkey', secret, opts: { salt, credentialId: id, label } };
 }
+export const pinMethod = (pin: string): Method => ({ type: 'passphrase', secret: pinSecret(pin), opts: {} });
+export const pinSlots = (slots: Slot[]) => slots.filter((s) => s.type === 'passphrase');
 export async function recoveryMethod(): Promise<{ method: Method; code: string }> {
   const raw = randomBytes(16);
   return { code: await encodeRecovery(raw), method: { type: 'recovery', secret: raw, opts: {} } };
@@ -118,6 +127,20 @@ async function tryEach(uid: string, slots: Slot[], type: SlotType, secret: Bytes
   throw new DecryptError();
 }
 
+export class PinError extends Error {
+  constructor() {
+    super('wrong-pin');
+  }
+}
+
+export async function unlockWithPin(uid: string, slots: Slot[], pin: string): Promise<Bytes> {
+  try {
+    return await tryEach(uid, slots, 'passphrase', pinSecret(pin));
+  } catch (e) {
+    throw e instanceof DecryptError ? new PinError() : e;
+  }
+}
+
 /** Null means the code has a typing error, so no unlock was attempted. */
 export async function unlockWithRecovery(uid: string, slots: Slot[], code: string): Promise<Bytes | null> {
   const raw = await decodeRecovery(code);
@@ -147,39 +170,20 @@ export async function startRotation(uid: string, oldVk: Bytes, vault: Vault, slo
   return vk;
 }
 
-/* ---------- this device's PIN: kept here, never sent ---------- */
+/* ---------- starting over ---------- */
 
-const PIN = 'pin';
-
-/** Null when this device has no PIN yet, or its PIN belongs to a replaced vault key. */
-export async function loadPin(store: LocalStore, vault: Vault): Promise<PinSlot | null> {
-  const slot = await store.getMeta<PinSlot>(PIN);
-  return slot && slot.kv === vault.vkVersion && slot.misses < MAX_PIN_TRIES ? slot : null;
-}
-
-export async function savePin(uid: string, store: LocalStore, kv: number, vk: Bytes, pin: string): Promise<void> {
-  await store.setMeta(PIN, await createPinSlot(uid, kv, vk, pin));
-}
-
-export class PinError extends Error {
-  constructor(readonly left: number) {
-    super('wrong-pin');
+/**
+ * Deletes the whole journal from this browser, for projects without the deletion
+ * function. The vault document goes last, so an interrupted run can be repeated.
+ */
+export async function eraseJournal(uid: string): Promise<void> {
+  for (const list of ['media', 'entries', 'journalCollections', 'keySlots']) {
+    for (;;) {
+      const some = await getDocsFromServer(query(collection(db, `users/${uid}/${list}`), limit(20)));
+      if (some.empty) break;
+      await Promise.all(some.docs.map((d) => deleteDoc(d.ref)));
+    }
   }
-}
-
-/** Counts wrong tries. After the last one the PIN is removed and only recovery works. */
-export async function unlockWithPin(uid: string, store: LocalStore, slot: PinSlot, pin: string): Promise<Bytes> {
-  // Count first, so closing the page during the check does not give a free try.
-  const now = (await store.getMeta<PinSlot>(PIN)) ?? slot;
-  const tried = { ...now, misses: now.misses + 1 };
-  await store.setMeta(PIN, tried);
-  try {
-    const vk = await openPinSlot(uid, tried, pin);
-    await store.setMeta(PIN, { ...tried, misses: 0 });
-    return vk;
-  } catch (e) {
-    if (!(e instanceof DecryptError)) throw e;
-    if (tried.misses >= MAX_PIN_TRIES) await store.delMeta(PIN);
-    throw new PinError(MAX_PIN_TRIES - tried.misses);
-  }
+  await deleteDoc(userDoc(uid, 'state/settings'));
+  await deleteDoc(userDoc(uid));
 }
