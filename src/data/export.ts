@@ -1,6 +1,7 @@
 /** Export, built entirely on this device (plan section 14). */
 import { zipSync, type Zippable } from 'fflate';
 import { utf8 } from '../crypto/core';
+import { stickerNames } from '../app/stickers';
 import type { Entry } from '../domain/entry';
 import type { Journal } from './journal';
 
@@ -27,6 +28,7 @@ const safe = (s: string) => s.replace(/[^\p{L}\p{N} -]/gu, '').trim().slice(0, 6
 function markdown(e: Entry, names: string[], files: string[]): string {
   const lines = [`# ${e.heading || 'Untitled'}`, '', `${e.entryDate} ${e.entryTime} (${e.timeZone})`];
   if (names.length) lines.push(`Collections: ${names.join(', ')}`);
+  if (e.stickers?.length) lines.push(`Stickers: ${stickerNames(e.stickers).join(', ')}`);
   lines.push('', e.body, '');
   e.media.forEach((m, i) => {
     if (!files[i]) lines.push(`_Missing ${m.kind}_`);
@@ -79,6 +81,7 @@ export async function buildExport(j: Journal, progress: (done: number, total: nu
         createdAt: new Date(e.createdAt).toISOString(),
         modifiedAt: new Date(e.modifiedAt).toISOString(),
         collections: names,
+        stickers: stickerNames(e.stickers),
         unresolvedCopyOf: e.conflictOf,
         media: e.media.map((m, i) => ({
           file: media[i] || null, kind: m.kind, caption: m.caption, duration: m.duration, transcript: m.transcript?.text,

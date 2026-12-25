@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig, type Plugin } from 'vite';
@@ -14,9 +14,11 @@ function precache(): Plugin {
       out = c.build.outDir;
     },
     closeBundle() {
+      // Face tracking for camera stickers. Served by Haven itself, and only downloaded when used.
+      for (const f of ['vision_wasm_internal.js', 'vision_wasm_internal.wasm']) cpSync(`node_modules/@mediapipe/tasks-vision/wasm/${f}`, join(out, 'vision', f));
       const walk = (d: string): string[] =>
         readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
-      const files = walk(out).filter((f) => !f.endsWith('sw.js') && !f.endsWith('build-hash.txt')).sort();
+      const files = walk(out).filter((f) => !f.endsWith('sw.js') && !f.endsWith('build-hash.txt') && !relative(out, f).startsWith('vision')).sort();
       const hash = createHash('sha256');
       for (const f of files) hash.update(relative(out, f)).update(readFileSync(f));
       const version = hash.digest('hex');

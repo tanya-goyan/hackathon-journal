@@ -93,7 +93,7 @@ export function EnterPin(p: { uid: string; slots: Slot[]; label?: string; onVk: 
     });
   return (
     <form
-      className="col"
+      className={`col ${t.error ? 'bad' : ''}`}
       onSubmit={(e) => {
         e.preventDefault();
         if (pin.length === 6) submit(pin);
@@ -105,6 +105,7 @@ export function EnterPin(p: { uid: string; slots: Slot[]; label?: string; onVk: 
         disabled={t.busy}
         onChange={(v) => {
           setPin(v);
+          if (v) t.setError('');
           if (v.length === 6) submit(v);
         }}
       />
@@ -143,7 +144,7 @@ export function ChoosePin(p: {
   return p.wrap(
     !!first,
     <form
-      className="col"
+      className={`col ${t.error ? 'bad' : ''}`}
       onSubmit={(e) => {
         e.preventDefault();
         if (pin.length === 6) next(pin);
@@ -156,6 +157,7 @@ export function ChoosePin(p: {
         disabled={t.busy}
         onChange={(v) => {
           setPin(v);
+          if (v) t.setError('');
           if (v.length === 6) next(v);
         }}
       />

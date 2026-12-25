@@ -2,13 +2,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Entry, Media } from '../domain/entry';
 import { isoDate } from '../domain/streak';
-import { FolderIcon, MoreIcon, TurnIcon } from '../shared/gate';
+import { FolderIcon, MoreIcon, SmileIcon, TurnIcon } from '../shared/gate';
 import { Ic } from './art';
 import { AddMedia, KINDS, type Kind } from './capture';
+import { Sticker, StickerPicker, STICKERS } from './stickers';
 import { GrowthDialog, NameCollection } from './screens';
 import { Confirm, defaultTitle, Dialog, fmtTime, Header, mmss, photoAlt, relDate, useJournal, useMedia, useUi } from './ui';
 
-function TextArea(p: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; className?: string; autoFocus?: boolean }) {
+function TextArea(p: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; className?: string; autoFocus?: boolean; onCaret?: (at: number) => void }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
     const t = ref.current!;
@@ -25,6 +26,7 @@ function TextArea(p: { value: string; onChange: (v: string) => void; label: stri
       autoFocus={p.autoFocus}
       value={p.value}
       onChange={(e) => p.onChange(e.target.value)}
+      onSelect={(e) => p.onCaret?.(e.currentTarget.selectionStart)}
     />
   );
 }
@@ -177,8 +179,8 @@ function TwoVersions({ id }: { id: string }) {
   );
 }
 
-type Snapshot = Pick<Entry, 'heading' | 'body' | 'collectionIds' | 'media' | 'entryDate'>;
-const snap = (e: Entry): Snapshot => ({ heading: e.heading, body: e.body, collectionIds: e.collectionIds, media: e.media, entryDate: e.entryDate });
+type Snapshot = Pick<Entry, 'heading' | 'body' | 'collectionIds' | 'media' | 'stickers' | 'entryDate'>;
+const snap = (e: Entry): Snapshot => ({ heading: e.heading, body: e.body, collectionIds: e.collectionIds, media: e.media, stickers: e.stickers, entryDate: e.entryDate });
 const same = (a: Snapshot, b: Snapshot) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Undo and redo for the whole entry: text, date, collections, photos and clips. */
@@ -231,6 +233,7 @@ export function Editor({ id, add }: { id: string; add?: Kind }) {
   const ui = useUi();
   const before = useRef(j.streak().current);
   const page = useRef<HTMLDivElement>(null);
+  const caret = useRef<number | null>(null);
   const h = useHistory(id);
   const travel = useRef(h);
   travel.current = h;
@@ -349,12 +352,34 @@ export function Editor({ id, add }: { id: string; add?: Kind }) {
             {names.length > 0 && <span>{names.join(', ')}</span>}
           </button>
           <span className="saved" role="status">
+            {j.saved(id) === 'Saved' && <span className="tick" aria-hidden="true">✓</span>}
             {j.saved(id)}
           </span>
         </div>
-        <div className="blocks">
-          <TextArea label="Journal text" placeholder="Start anywhere" autoFocus={!add} value={e.body} onChange={(body) => h.type('body', { body })} />
+        <div className="tools">
+          {(['voice', 'video', 'photo'] as const).map((k) => (
+            <button key={k} className="btn" aria-label={`Add ${k}`} title={KINDS[k].label} onClick={() => ui.dialog(<AddMedia id={id} kind={k} />)}>
+              {KINDS[k].icon}
+              <span>{KINDS[k].label}</span>
+            </button>
+          ))}
+          <button className="btn" aria-label="Add sticker" title="Stickers" onClick={() => ui.dialog(<StickerPicker id={id} caret={caret} />)}>
+            <SmileIcon />
+            <span>Stickers</span>
+          </button>
         </div>
+        <div className="blocks">
+          <TextArea label="Journal text" placeholder="Start anywhere" autoFocus={!add} value={e.body} onChange={(body) => h.type('body', { body })} onCaret={(at) => (caret.current = at)} />
+        </div>
+        {!!e.stickers?.length && (
+          <div className="stickers">
+            {e.stickers.map((s) => (
+              <button key={s} aria-label={`Remove sticker: ${STICKERS[s]?.name ?? s}`} title="Remove" onClick={() => j.edit(id, { stickers: e.stickers!.filter((x) => x !== s) })}>
+                <Sticker id={s} />
+              </button>
+            ))}
+          </div>
+        )}
         {e.body.length > 400_000 && <p className="note">This entry is getting very long. Start a new one soon, or it may be too big to save.</p>}
         <div className="media">
           {e.media.map((m) => (
@@ -366,14 +391,6 @@ export function Editor({ id, add }: { id: string; add?: Kind }) {
             />
           ))}
         </div>
-      </div>
-      <div className="tools">
-        {(['voice', 'video', 'photo'] as const).map((k) => (
-          <button key={k} className="btn" aria-label={`Add ${k}`} title={KINDS[k].label} onClick={() => ui.dialog(<AddMedia id={id} kind={k} />)}>
-            {KINDS[k].icon}
-            <span>{KINDS[k].label}</span>
-          </button>
-        ))}
       </div>
     </>
   );

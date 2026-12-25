@@ -2,6 +2,7 @@
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { httpsCallable } from 'firebase/functions';
 import { Component, StrictMode, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import type { Bytes } from '../crypto/core';
 import { errorCode, functions } from '../data/cloud';
@@ -10,6 +11,7 @@ import { LocalStore, type VaultRow } from '../data/local';
 import { FREE_PLAN } from '../data/mediaStore';
 import { changeSlots, eraseJournal, loadVault, pinMethod, pinSlots, setUpVault, startRotation } from '../data/vaultOps';
 import { auth, LOCAL, RIGHT_HOST } from '../shared/firebase';
+import { scriptUrl } from '../shared/scripts';
 import { GearIcon, Gate, savedTheme, type Theme } from '../shared/gate';
 import { ChoosePin, EnterPin, ForgotPin, useTask } from './access';
 import './app.css';
@@ -17,8 +19,8 @@ import { Ic, Leaves, plural } from './art';
 import { Editor } from './editor';
 import { Calendar, CollectionPage, Home, NameCollection, Privacy, Search, StreakPage, Trash } from './screens';
 import type { Kind } from './capture';
-import { Security, Settings, Storage, syncText } from './settings';
-import { listed, UiContext, useJournal, useUi, type Route, type Ui } from './ui';
+import { AddBackupCode, Security, Settings, Storage, syncText } from './settings';
+import { Dialog, listed, UiContext, useJournal, useUi, type Route, type Ui } from './ui';
 
 type Vault = VaultRow & { offline: boolean };
 type Phase =
@@ -26,13 +28,14 @@ type Phase =
   | { p: 'error'; code: string }
   | { p: 'setup' }
   | { p: 'waiting'; pin: string }
-  | { p: 'locked'; note?: string }
+  | { p: 'locked'; note?: string; opened?: boolean }
   | { p: 'forgot' }
   /** Access proven with a backup: choose a new PIN. */
   | { p: 'newPin'; vk: Bytes }
   | { p: 'rotate'; vk?: Bytes }
   | { p: 'ready'; journal: Journal }
-  | { p: 'open'; journal: Journal; write?: boolean }
+  /** `secured` is set right after someone else's access was cut off. */
+  | { p: 'open'; journal: Journal; write?: boolean; secured?: { hadBackup: boolean } }
   | { p: 'delete'; startOver?: boolean };
 
 /* ---------- account deletion ---------- */
@@ -121,7 +124,7 @@ function Strip() {
     );
   const parts = [
     !s.online && `${syncText(j)}${s.pending ? '' : ' · Keep writing'}`,
-    s.rotating && 'Moving your journal to the new key…',
+    s.rotating && 'Securing your journal…',
     s.unreadable && `${plural(s.unreadable, 'item')} could not be opened`,
   ].filter(Boolean);
   return parts.length ? (
@@ -205,11 +208,29 @@ function Menu({ open, route }: { open: boolean; route: Route }) {
   );
 }
 
+function Secured({ hadBackup, onAdd }: { hadBackup: boolean; onAdd: () => void }) {
+  const { dialog } = useUi();
+  return (
+    <Dialog title="Your journal is secured again">
+      <p>{hadBackup ? 'Your old PIN, backup code and passkeys no longer work. Create a new backup code?' : 'Your old PIN no longer works. Create a backup code in case you forget the new one?'}</p>
+      <div className="acts">
+        <button className="btn ghost" onClick={() => dialog(null)}>
+          Not now
+        </button>
+        <button className="btn pri" onClick={onAdd}>
+          Create backup code
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
 function Shell(p: {
   user: User;
   journal: Journal;
   data: VaultRow;
   startWriting?: boolean;
+  secured?: { hadBackup: boolean };
   theme: Theme;
   setTheme: (t: Theme) => void;
   lock: () => void;
@@ -225,6 +246,7 @@ function Shell(p: {
   const [dialog, setDialog] = useState<ReactNode>(null);
   const [toast, setToast] = useState<{ text: string; action?: { label: string; run: () => void } } | null>(null);
   const depth = useRef(0);
+  const addBackup = () => setDialog(<AddBackupCode data={p.data} reload={p.reload} />);
 
   useEffect(() => {
     history.replaceState({ v: 'home', depth: 0 }, '');
@@ -246,6 +268,7 @@ function Shell(p: {
     void journal.recoverRecordings().then((n) => n && setToast({ text: `Recovered ${plural(n, 'recording')} from last time` }));
     void navigator.storage?.persist?.();
     if (p.startWriting) ui.write();
+    if (p.secured) setDialog(<Secured hadBackup={p.secured.hadBackup} onAdd={addBackup} />);
   }, [journal]);
 
   const ui = useMemo<Ui>(() => {
@@ -272,7 +295,7 @@ function Shell(p: {
   }, [journal, p.theme]);
 
   const page = {
-    home: () => <Home />,
+    home: () => <Home onAddBackup={p.data.slots.some((s) => s.type !== 'passphrase') ? undefined : addBackup} />,
     calendar: () => <Calendar />,
     search: () => <Search />,
     streak: () => <StreakPage />,
@@ -375,7 +398,7 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
       const j = await Journal.open(uid, vk, v.vault, store.current!);
       j.onEnd = (why) => {
         if (live.current !== j) return;
-        if (why === 'rotated') void lock('The journal key was changed on another device. Enter your PIN to continue.');
+        if (why === 'rotated') void lock('Your PIN was changed on another device. Enter the new one to continue.');
         else void forget();
       };
       return j;
@@ -430,6 +453,7 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
         journal={phase.journal}
         data={data!}
         startWriting={phase.write}
+        secured={phase.secured}
         theme={theme}
         setTheme={setTheme}
         lock={() => void lock()}
@@ -486,9 +510,16 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
           <Gate
             kicker={data!.offline ? 'Haven · Offline' : 'Haven · Locked'}
             title="Welcome back."
+            opened={phase.opened}
             text={phase.note ?? (data!.offline ? 'You’re offline. Enter your PIN to open the copy on this device.' : 'Enter your 6-digit PIN to open your journal.')}
           >
-            <EnterPin uid={uid} slots={data!.slots} onVk={async (vk) => setPhase({ p: 'open', journal: await openJournal(vk, data!) })} />
+            <EnterPin uid={uid} slots={data!.slots} onVk={async (vk) => {
+                const journal = (live.current = await openJournal(vk, data!));
+                // A moment for the lock to open.
+                setPhase({ p: 'locked', note: phase.note, opened: true });
+                if (!matchMedia('(prefers-reduced-motion: reduce)').matches) await new Promise((ok) => setTimeout(ok, 450));
+                if (live.current === journal) setPhase({ p: 'open', journal });
+              }} />
             <button className="btn ghost" onClick={() => setPhase({ p: 'forgot' })}>
               Forgot PIN?
             </button>
@@ -535,17 +566,18 @@ function Session({ user, theme, setTheme }: { user: User; theme: Theme; setTheme
               onCancel={() => void start()}
               onDone={async (chosen) => {
                 const vk = await startRotation(uid, phase.vk!, data!.vault, data!.slots, [pinMethod(chosen)]);
-                setPhase({ p: 'open', journal: await openJournal(vk, (await load())!) });
+                const hadBackup = data!.slots.some((s) => s.type !== 'passphrase');
+                setPhase({ p: 'open', journal: await openJournal(vk, (await load())!), secured: { hadBackup } });
               }}
               wrap={(again, body) => (
-                <Gate kicker="New key" title={again ? 'Confirm your PIN.' : 'Choose a new PIN.'} text={again ? 'Repeat the same six digits.' : 'Nothing changes until you finish.'}>
+                <Gate kicker="Change PIN" title={again ? 'Confirm your PIN.' : 'Choose a new PIN.'} text={again ? 'Repeat the same six digits.' : 'Nothing changes until you finish.'}>
                   {body}
                 </Gate>
               )}
             />
           );
         return (
-          <Gate kicker="New key" title="Confirm your current PIN." text="Then you’ll choose a new one.">
+          <Gate kicker="Change PIN" title="Confirm your current PIN." text="Then you’ll choose a new one.">
             <EnterPin uid={uid} slots={data!.slots} label="Confirm PIN" onVk={(vk) => setPhase({ p: 'rotate', vk })} />
             <button className="btn ghost" onClick={() => void start()}>
               Cancel
@@ -589,9 +621,26 @@ function App() {
   const [user, setUser] = useState<User | null>(null);
   const [theme, set] = useState(savedTheme);
   useEffect(() => onAuthStateChanged(auth, (u) => (u ? setUser(u) : location.replace('/signin'))), []);
+  const clicked = useRef({ x: 0, y: 0 });
+  useEffect(() => {
+    const on = (e: PointerEvent) => void (clicked.current = { x: e.clientX, y: e.clientY });
+    addEventListener('pointerdown', on, true);
+    return () => removeEventListener('pointerdown', on, true);
+  }, []);
   const setTheme = (t: Theme) => {
     localStorage.setItem('theme', t);
-    set(t);
+    if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) return set(t);
+    // The new colours spread out from where the person clicked.
+    const { x, y } = clicked.current;
+    const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    void document.startViewTransition(() => flushSync(() => set(t))).ready.then(
+      () =>
+        document.documentElement.animate(
+          { clipPath: [`circle(0 at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+          { duration: 560, easing: 'ease-in-out', pseudoElement: '::view-transition-new(root)' },
+        ),
+      () => {},
+    );
   };
   return (
     <div className="app" data-skin="garden" data-theme={theme}>
@@ -629,14 +678,4 @@ createRoot(document.getElementById('root')!, { onUncaughtError: () => {}, onCaug
 );
 
 /* The service worker keeps the app itself available offline. */
-interface Policy {
-  createScriptURL(s: string): string;
-}
-const tt = (window as { trustedTypes?: { createPolicy(n: string, p: Policy): Policy } }).trustedTypes;
-const policy = tt?.createPolicy('haven', {
-  createScriptURL: (s) => {
-    if (s !== '/sw.js') throw new TypeError('blocked');
-    return s;
-  },
-});
-void navigator.serviceWorker?.register(policy ? policy.createScriptURL('/sw.js') : '/sw.js').catch(() => {});
+void navigator.serviceWorker?.register(scriptUrl('/sw.js')).catch(() => {});

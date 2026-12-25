@@ -76,7 +76,7 @@ Always use the `localhost` address. Browsers only allow encryption on `localhost
 
 That's it. On any other device or browser, use the same Google account and the same PIN.
 
-The PIN can't be looked up. If you forget it, **Forgot PIN?** lets you start over, which deletes the journal. A backup code or passkey is optional, under Settings, Privacy & unlock.
+The PIN can't be looked up. If you forget it, **Forgot PIN?** lets you start over, which deletes the journal. A backup code or passkey avoids that. Haven suggests a backup code after your first entry, and both are under Settings, Privacy & unlock.
 
 ### If something goes wrong
 
@@ -100,8 +100,11 @@ The PIN can't be looked up. If you forget it, **Forgot PIN?** lets you start ove
 | Calendar | Open the calendar, click a past day, or click the month name for the year | That day's entries |
 | Search | Search for a word from an entry, caption or transcript | The matching entries |
 | Photo, video, voice | Use the buttons at the bottom of an entry. Record, or choose a file | The file with a caption box |
+| Camera stickers | **Photo** or **Video**, open the camera, tap **Cap**, **Glasses** or **Flowers**, and a colour. Smile with **Flowers** on | The sticker follows your face and is saved in the photo or video |
+| Page stickers | In an entry, **Stickers**. Tap a sticker or a smiley | Stickers sit under the text, smileys go where the cursor was |
 | Crash recovery | Record for 10 seconds, reload, enter your PIN | "Recovered recording" |
 | Forgot PIN | **Forgot PIN?**, **Start over**, type DELETE | An empty journal and a new PIN |
+| Someone knows your PIN | Settings, **Privacy & unlock**, **Change PIN**, **Someone else may know it** | A new PIN. The old PIN and backup code stop working |
 | Second device | Open an Incognito window with the same account and PIN | The same entries |
 | Delete account | Settings, **Delete account**, type DELETE | Back at sign-in with nothing left |
 | Conflict | Open the same entry in both windows. Set one offline in DevTools, edit both, go online | "Two versions" |
@@ -140,6 +143,7 @@ There is no public website yet. Before one, choose the final domain: passkeys on
 - **Video was added.** The plan left it out.
 - **Invites by email,** as well as by account ID.
 - **Files can live in Firestore** on the free plan.
+- **Camera stickers** use Google's [MediaPipe](https://github.com/google-ai-edge/mediapipe) face tracking (Apache 2.0). It runs on the device, from files Haven serves itself.
 
 ## Not built or not checked
 

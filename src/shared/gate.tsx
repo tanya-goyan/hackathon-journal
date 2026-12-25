@@ -7,9 +7,9 @@ export type Theme = 'light' | 'dark';
 export const savedTheme = (): Theme =>
   (localStorage.getItem('theme') as Theme | null) ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 
-export function Gate(p: { kicker: string; title: string; text?: ReactNode; art?: 'lock' | 'plant' | 'device'; children: ReactNode }) {
+export function Gate(p: { kicker: string; title: string; text?: ReactNode; art?: 'lock' | 'plant' | 'device'; opened?: boolean; children: ReactNode }) {
   return (
-    <div className="gate seedGate">
+    <div className={`gate seedGate ${p.opened ? 'opened' : ''}`}>
       <div className="gate-art">
         <Motif type={p.art ?? 'lock'} />
       </div>
@@ -48,6 +48,12 @@ export const FolderIcon = ({ add }: { add: boolean }) => (
 export const TurnIcon = ({ redo }: { redo?: boolean }) => (
   <svg width="21" height="21" viewBox="0 0 24 24" {...stroke} strokeWidth="1.8" aria-hidden="true">
     <path transform={redo ? 'translate(24 0) scale(-1 1)' : undefined} d="M9 4L3 10l6 6M3 10h10a7 7 0 0 1 7 7v2" />
+  </svg>
+);
+export const SmileIcon = () => (
+  <svg viewBox="0 0 24 24" {...stroke} strokeWidth="1.8" aria-hidden="true">
+    <circle cx="12" cy="12" r="9.5" />
+    <path d="M8 14q4 4.5 8 0M9 9v.6M15 9v.6" />
   </svg>
 );
 export const MoreIcon = () => (

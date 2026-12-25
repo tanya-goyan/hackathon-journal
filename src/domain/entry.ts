@@ -35,6 +35,8 @@ export interface Entry {
   modifiedAt: number;
   collectionIds: string[];
   media: Media[];
+  /** Sticker ids from src/app/stickers.tsx. Missing on older entries. */
+  stickers?: string[];
   trashedAt: number | null;
   conflictOf: string | null;
 }
@@ -50,8 +52,10 @@ export interface Settings {
   bestStreak: number;
   autoLockMinutes: number;
   voiceChoice: VoiceChoice;
+  /** The backup reminder was dismissed. */
+  backupAsked: boolean;
 }
-export const DEFAULT_SETTINGS: Settings = { bestStreak: 0, autoLockMinutes: 15, voiceChoice: null };
+export const DEFAULT_SETTINGS: Settings = { bestStreak: 0, autoLockMinutes: 15, voiceChoice: null, backupAsked: false };
 
 export function newEntry(date = isoDate(), collectionIds: string[] = []): Entry {
   const now = Date.now();
@@ -70,7 +74,7 @@ export function newEntry(date = isoDate(), collectionIds: string[] = []): Entry 
   };
 }
 
-export const hasContent = (e: Entry) => !!(e.heading.trim() || e.body.trim() || e.media.length);
+export const hasContent = (e: Entry) => !!(e.heading.trim() || e.body.trim() || e.media.length || e.stickers?.length);
 /** Entries in Trash and unresolved conflict copies do not count anywhere. */
 export const counts = (e: Entry) => !e.trashedAt && !e.conflictOf && hasContent(e);
 
@@ -117,6 +121,7 @@ export function mergeEntries(base: Entry | null, mine: Entry, theirs: Entry, id:
     conflictOf: pick('conflictOf'),
     modifiedAt: Math.max(mine.modifiedAt, theirs.modifiedAt),
     collectionIds: mergeSet(b.collectionIds, mine.collectionIds, theirs.collectionIds, (x) => x, (m) => m),
+    stickers: mergeSet(b.stickers ?? [], mine.stickers ?? [], theirs.stickers ?? [], (x) => x, (m) => m),
     media: mergeSet(
       b.media,
       mine.media,
@@ -131,7 +136,7 @@ export function mergeEntries(base: Entry | null, mine: Entry, theirs: Entry, id:
 }
 
 export function mergeSettings(mine: Settings, theirs: Settings): Settings {
-  return { ...mine, bestStreak: Math.max(mine.bestStreak, theirs.bestStreak) };
+  return { ...mine, bestStreak: Math.max(mine.bestStreak, theirs.bestStreak), backupAsked: mine.backupAsked || theirs.backupAsked };
 }
 
 export const newId = randomId;

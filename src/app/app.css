@@ -19,6 +19,8 @@ body { overflow: hidden; }
 [hidden] { display: none !important; }
 
 /* Additions on top of the mock */
+.backupNote { margin: 16px 0; }
+.backupNote p { margin: 0; }
 .col { display: grid; gap: 12px; }
 .note { background: var(--tint); border-radius: var(--rs); padding: 12px 16px; font-size: 15px; }
 .strip { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; background: var(--tint); font-size: 14px; padding: 4px 12px; min-height: 36px; }
@@ -51,9 +53,6 @@ body { overflow: hidden; }
 .dateChip input[type='date'] { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .gate .btn svg { flex: none; }
 .preferences .fine { overflow: hidden; text-overflow: ellipsis; }
-.growing .art > path:first-of-type { stroke-dasharray: 400; animation: stem var(--grow) ease-out both; }
-.growing .art g { animation: fade calc(var(--grow) * 0.9) both; }
-@keyframes stem { from { stroke-dashoffset: 400; } to { stroke-dashoffset: 0; } }
 .spin { min-height: 100dvh; display: grid; place-items: center; }
 .recdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); margin-right: 8px; }
 .clock { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; }
@@ -65,3 +64,141 @@ body { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) { .confetti { display: none; } }
 .app .field input:focus-visible, .app .chip input:focus-visible { outline: 0; }
 .view:has(> .tools) { display: flex; flex-direction: column; }
+
+/* ---------- motion (all of it is switched off by "reduce motion", see mock.css) ---------- */
+@keyframes stem { from { stroke-dashoffset: 400; } to { stroke-dashoffset: 0; } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(14px); } }
+@keyframes side-in { from { opacity: 0; transform: translateX(16px); } }
+@keyframes sway { 0%, 100% { transform: rotate(-1.6deg); } 50% { transform: rotate(1.8deg); } }
+@keyframes bloom { 0% { scale: 0; rotate: -70deg; } 70% { scale: 1.14; } 100% { scale: 1; rotate: 0deg; } }
+@keyframes twinkle { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.9; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes bump { 0% { transform: scale(0.4); } 60% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@keyframes shake { 20%, 60% { transform: translateX(-9px); } 40%, 80% { transform: translateX(9px); } }
+@keyframes breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.5); opacity: 0.5; } }
+@keyframes sprout { from { transform: scale(0) translateY(8px); opacity: 0; } }
+@keyframes ring { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent), transparent 45%); } to { box-shadow: 0 0 0 16px transparent; } }
+@keyframes drop-in { from { transform: translateY(-30px) rotate(-14deg) scale(0.6); opacity: 0; } }
+
+:is(.page, .split > div, .facts, .mg) > :nth-child(2) { --n: 1; }
+:is(.page, .split > div, .facts, .mg) > :nth-child(3) { --n: 2; }
+:is(.page, .split > div, .facts, .mg) > :nth-child(4) { --n: 3; }
+:is(.page, .split > div, .facts, .mg) > :nth-child(5) { --n: 4; }
+:is(.page, .split > div, .facts, .mg) > :nth-child(6) { --n: 5; }
+:is(.page, .split > div, .facts, .mg) > :nth-child(7) { --n: 6; }
+:is(.page, .split > div, .facts, .mg) > :nth-child(n + 8) { --n: 7; }
+
+/* plant */
+.stem { stroke-dasharray: 400; animation: stem 1.1s ease-out both; }
+.sway { transform-box: fill-box; transform-origin: 50% 100%; animation: sway 5.5s ease-in-out infinite; }
+.app .grow { animation: pop 480ms var(--ease) backwards; animation-delay: calc(260ms + var(--i) * 45ms); }
+.bloom { transform-box: fill-box; transform-origin: center; animation: bloom 760ms var(--ease) backwards; animation-delay: calc(400ms + var(--i) * 60ms); }
+.growing .stem { animation-duration: var(--grow); }
+.app .growing :is(.grow, .bloom) { animation-delay: calc(var(--grow) * 0.85 * var(--i) / var(--leaves)); }
+.halo { transform-origin: 160px 160px; animation: spin 90s linear infinite; }
+.twinkle { animation: twinkle 3.2s ease-in-out infinite; }
+.plantcard { transition: transform 260ms var(--ease); }
+.plantcard:hover { transform: translateY(-4px); }
+:is(.plantcard, .st-art):hover .sway { animation-duration: 1.8s; }
+
+/* sign-in, PIN and lock */
+.gate-b > * { animation: rise-in 560ms var(--ease) backwards; }
+.gate-b > :nth-child(2) { animation-delay: 70ms; }
+.gate-b > :nth-child(3) { animation-delay: 140ms; }
+.gate-b > :nth-child(4) { animation-delay: 210ms; }
+.shackle { transform-box: fill-box; transform-origin: 100% 100%; transition: transform 420ms cubic-bezier(0.3, 1.6, 0.5, 1); }
+.opened .shackle { transform: translateY(-16px) rotate(14deg); }
+.pinBox .samplePin i { transition: background 160ms; }
+.pinBox .samplePin i.on { animation: bump 260ms var(--ease); }
+.bad .samplePin { animation: shake 380ms; }
+
+/* buttons, lists and settings */
+.app .btn { transition: transform 180ms var(--ease), background 160ms, box-shadow 200ms; }
+.app .btn.pri:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 20px -10px var(--accent); }
+.app .btn:active:not(:disabled) { transform: scale(0.95); }
+.btn :is(.ic, svg), .mi :is(.ic, svg) { transition: transform 220ms var(--ease); }
+.btn:hover:not(:disabled) .ic, :is(.take, .tools .btn):hover svg { transform: translateY(-2px) scale(1.12); }
+.day, .optionRow, .facts > div { animation: rise-in 480ms var(--ease) backwards; animation-delay: calc(60ms + var(--n, 0) * 50ms); }
+.row { border-radius: 14px; padding-inline: 14px; margin-inline: -14px; width: calc(100% + 28px); transition: transform 240ms var(--ease), background 200ms; }
+.row:hover { background: var(--surface); transform: translateX(5px); }
+.composer { transition: box-shadow 260ms; }
+.composer:hover { box-shadow: 0 0 0 1.5px var(--accent); }
+.ask { animation: rise-in 420ms var(--ease); overflow: hidden; text-overflow: ellipsis; }
+.streak-btn:hover .gl { animation: bump 340ms var(--ease); }
+.backupNote { max-height: 260px; overflow: hidden; animation: rise-in 520ms 300ms var(--ease) backwards; transition: max-height 360ms var(--ease), opacity 220ms, margin 360ms, padding 360ms; }
+.backupNote.gone { max-height: 0; opacity: 0; margin-block: 0; padding-block: 0; }
+button.optionRow { transition: background 180ms, padding 220ms var(--ease); }
+button.optionRow:hover:not(:disabled) { padding-inline: 12px; }
+.optionRow > .rowEnd .rowChevron { transition: transform 200ms var(--ease); }
+button.optionRow:hover:not(:disabled) .rowEnd .rowChevron { transform: translateX(5px); }
+.switchTrack { transition: background 220ms; }
+.switchTrack::before { transition: transform 300ms cubic-bezier(0.3, 1.7, 0.5, 1); }
+.themeChoices button { transition: background 260ms, color 200ms; }
+.side:not([data-closed]) .mi { animation: rise-in 360ms var(--ease) backwards; animation-delay: calc(60ms + var(--n, 0) * 28ms); }
+.mi:hover :is(.ic, svg) { transform: scale(1.15); }
+.app .dlg { animation: up 420ms cubic-bezier(0.3, 1.35, 0.5, 1); }
+.tick { color: var(--accent); animation: bump 340ms var(--ease); }
+.ph, .clip { animation: rise-in 520ms var(--ease) backwards; }
+.studio[data-phase='recording'] .state::before { animation: breathe 1.4s ease-in-out infinite; }
+mark { background: color-mix(in srgb, var(--accent), transparent 72%); color: inherit; border-radius: 4px; padding: 0 1px; }
+
+/* calendar and streak */
+.grid { animation: side-in 340ms var(--ease) backwards; }
+.swap > * { animation: side-in 340ms var(--ease) backwards; }
+.mark svg path { transform-box: fill-box; transform-origin: 50% 100%; animation: sprout 460ms var(--ease) backwards; animation-delay: calc(120ms + var(--i, 0) * 25ms); }
+.app .cell { transition: background 160ms, transform 200ms var(--ease); }
+.cell:hover:not(:disabled) { transform: translateY(-3px); }
+.cell.sel { animation: ring 620ms ease-out; }
+.track { display: grid; grid-template-columns: repeat(30, 1fr); gap: 4px; width: 100%; max-width: 420px; }
+.track i { height: 8px; border-radius: 9px; background: var(--tint); }
+.track .leafDay { background: var(--accent); }
+.track .flowerDay { background: var(--petal); }
+.track :is(.leafDay, .flowerDay) { animation: sprout 380ms var(--ease) backwards; animation-delay: calc(250ms + var(--i) * 60ms); }
+
+/* the new theme spreads over the old one, see setTheme */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+/* ---------- camera stickers ---------- */
+.studio #screen { position: relative; line-height: 0; border-radius: var(--rs); overflow: hidden; }
+.studio #screen canvas { display: block; width: 100%; height: auto; max-height: min(36vh, 300px); object-fit: contain; background: #111; }
+/* The camera itself sits right behind the canvas. Browsers stop decoding a video that is hidden. */
+.studio #screen .feed { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; object-fit: contain; }
+.studio #screen :is(canvas, img) { position: relative; z-index: 1; }
+.studio .flipLens { z-index: 2; }
+.flash { z-index: 2; position: absolute; inset: 0; background: #fff; opacity: 0; animation: flash 420ms ease-out; pointer-events: none; }
+@keyframes flash { from { opacity: 0.95; } to { opacity: 0; } }
+.lensTray { display: grid; gap: 10px; }
+.tray { display: flex; justify-content: center; gap: 10px; }
+.tray button { display: grid; justify-items: center; gap: 4px; min-width: 66px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.tray span { display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%; background: var(--tint); transition: transform 220ms var(--ease), box-shadow 200ms; }
+.tray svg { width: 40px; height: 40px; overflow: visible; }
+.tray button:hover span { transform: translateY(-4px) rotate(-5deg); }
+.tray [aria-pressed='true'] { color: var(--text); }
+.tray [aria-pressed='true'] span { box-shadow: inset 0 0 0 2.5px var(--accent); transform: scale(1.07); }
+.tray .wait svg { animation: twinkle 900ms ease-in-out infinite; }
+.looks { display: flex; justify-content: safe center; gap: 4px; overflow-x: auto; }
+.looks button { flex: none; min-height: 34px; padding: 0 12px; border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--muted); transition: background 200ms; }
+.looks button:hover { color: var(--text); }
+.looks [aria-pressed='true'] { background: var(--tint); color: var(--accent); }
+/* Always in reach, even when the dialog has to scroll. */
+.studio .controls { position: sticky; bottom: -24px; z-index: 1; margin-inline: -22px; padding: 8px 22px; background: var(--surface); }
+
+/* ---------- writing: tools near the text, stickers and smileys ---------- */
+.ed .tools { position: sticky; top: 66px; bottom: auto; margin: 0 0 18px; max-width: 100%; flex-wrap: wrap; border-radius: 28px; }
+.stickers { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.stickers button { width: 128px; animation: drop-in 480ms cubic-bezier(0.3, 1.5, 0.5, 1) backwards; transition: transform 220ms var(--ease); }
+.stickers button:nth-child(odd) { rotate: -4deg; }
+.stickers button:nth-child(even) { rotate: 3deg; }
+.stickers button:hover { transform: scale(1.06); }
+.sticker { display: block; width: 100%; height: auto; filter: drop-shadow(0 3px 5px rgb(0 0 0 / 0.28)); }
+.rowStickers { display: flex; flex: none; }
+.rowStickers .sticker { width: 62px; }
+.rowStickers .sticker + .sticker { margin-left: -18px; rotate: 6deg; }
+.stickerGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.stickerGrid button { border-radius: 24px; padding: 4px; transition: transform 200ms var(--ease), background 200ms; }
+.stickerGrid button:hover { transform: translateY(-3px) rotate(-3deg); }
+.stickerGrid [aria-pressed='true'] { background: var(--accent); }
+.smileys { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); }
+.smileys button { min-height: 42px; text-align: center; font-size: 24px; line-height: 1; border-radius: 12px; transition: transform 160ms var(--ease); }
+.smileys button:hover { background: var(--tint); transform: scale(1.2); }
+.app .d-stickers .acts { position: sticky; bottom: -24px; margin: 0 -22px; padding: 10px 22px; background: var(--surface); }

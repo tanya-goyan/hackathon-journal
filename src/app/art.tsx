@@ -1,5 +1,5 @@
 /** Garden artwork from the mock, as React elements so nothing needs raw HTML. */
-import type { CSSProperties, ReactNode } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 
 /** Day within the current 30-day plant. */
 export const plantDay = (n: number) => (n ? ((n - 1) % 30) + 1 : 0);
@@ -11,6 +11,31 @@ export function plantHint(n: number): string {
   if (d === 30) return 'Fully grown. Your next entry day starts a new plant.';
   if (d === 5) return 'Your flower opened. Keep growing to day 30.';
   return d < 5 ? `${plural(5 - d, 'day')} until your flower opens.` : `${plural(30 - d, 'day')} until your plant is fully grown.`;
+}
+
+const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+let shown = 0;
+/** Counts up to a streak. Only when it has changed, so it doesn't repeat on every visit. */
+export function DaysInARow({ n }: { n: number }) {
+  const [k, setK] = useState(() => (still() || shown === n ? n : 0));
+  useEffect(() => {
+    shown = n;
+    if (k === n) return;
+    const t = setTimeout(() => setK(k > n ? n : Math.min(n, k + Math.ceil(n / 12))), 90);
+    return () => clearTimeout(t);
+  }, [k, n]);
+  return <>{plural(k, 'day')} in a row</>;
+}
+
+/** The current 30-day plant, one mark per day. */
+export function Track({ day }: { day: number }) {
+  return (
+    <div className="track" role="img" aria-label={`Day ${day} of 30`}>
+      {Array.from({ length: 30 }, (_, i) => (
+        <i key={i} className={i >= day ? '' : (i + 1) % 5 ? 'leafDay' : 'flowerDay'} style={{ '--i': i } as CSSProperties} />
+      ))}
+    </div>
+  );
 }
 
 /** A stem that grows one leaf per day, with a flower every fifth day. */
@@ -42,7 +67,7 @@ function PlantShape({ n, w, h }: { n: number; w: number; h: number }) {
     } else {
       const [fx, fy] = i === N ? at(1) : [x + (left ? 24 : -24), y - 10];
       parts.push(
-        <g key={i}>
+        <g key={i} className="bloom" style={delay}>
           {i !== N && <path d={`M${x} ${y}L${fx} ${fy}`} stroke="var(--accent)" strokeWidth="2" />}
           <g transform={`translate(${fx} ${fy})`}>
             {[0, 72, 144, 216, 288].map((a) => (
@@ -56,8 +81,10 @@ function PlantShape({ n, w, h }: { n: number; w: number; h: number }) {
   }
   return (
     <>
-      <path d={stem} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" />
-      {parts}
+      <g className="sway" style={{ '--leaves': N } as CSSProperties}>
+        <path className="stem" d={stem} fill="none" stroke="var(--accent)" strokeWidth="2.5" strokeLinecap="round" />
+        {parts}
+      </g>
       <path d={`M${w * 0.3} ${y0}H${w * 0.7}`} stroke="var(--line)" strokeWidth="2.5" strokeLinecap="round" />
     </>
   );
@@ -103,13 +130,13 @@ export function Motif({ type }: { type: 'lock' | 'plant' | 'device' }) {
   return (
     <svg viewBox="0 0 320 320" className="art" aria-hidden="true">
       <circle cx="160" cy="160" r="142" fill="var(--tint)" />
-      <circle cx="160" cy="160" r="125" fill="none" stroke="var(--accent)" strokeOpacity=".16" strokeDasharray="1 6" strokeWidth="2" />
+      <circle className="halo" cx="160" cy="160" r="125" fill="none" stroke="var(--accent)" strokeOpacity=".16" strokeDasharray="1 6" strokeWidth="2" />
       {type === 'device' && (
         <rect x="103" y="54" width="114" height="210" rx="20" fill="var(--surface)" stroke="var(--accent)" strokeWidth="3" />
       )}
       {type === 'lock' && (
         <>
-          <path d="M114 150v-38a46 46 0 0 1 92 0v38" stroke="var(--accent)" fill="none" strokeWidth="7" />
+          <path className="shackle" d="M114 150v-38a46 46 0 0 1 92 0v38" stroke="var(--accent)" fill="none" strokeWidth="7" />
           <rect x="84" y="129" width="152" height="117" rx="25" fill="var(--surface)" stroke="var(--accent)" strokeWidth="3" />
         </>
       )}
@@ -118,6 +145,7 @@ export function Motif({ type }: { type: 'lock' | 'plant' | 'device' }) {
       </g>
       {type === 'plant' && <path d="M77 229Q162 208 242 229" stroke="var(--line)" fill="none" />}
       <path
+        className="twinkle"
         fill="var(--accent)"
         opacity=".6"
         d="M74 94q0 10 9 10-9 0-9 10 0-10-9-10 9 0 9-10M246 183q0 8 8 8-8 0-8 8 0-8-8-8 8 0 8-8"

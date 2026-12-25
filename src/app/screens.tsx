@@ -2,8 +2,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { counts } from '../domain/entry';
 import { addDays, isoDate, weekday } from '../domain/streak';
-import { Ic, Leaves, Petals, Plant, plantDay, plantHint, plural } from './art';
+import { DaysInARow, Ic, Leaves, Petals, Plant, plantDay, plantHint, plural, Track } from './art';
 import { KINDS } from './capture';
+import { stickerNames } from './stickers';
 import { growthMs, musicOn, playGrowth, quiet, setMusic } from './music';
 import { Confirm, DayList, Dialog, Empty, EntryRow, fmt, Header, listed, longDate, relDate, titleOf, useJournal, useUi } from './ui';
 
@@ -22,13 +23,29 @@ function Captures({ date, collectionIds }: { date?: string; collectionIds?: stri
   );
 }
 
+const ASKS = ['Write', 'What made you smile today?', 'One line is enough', 'Who did you talk to?'];
+/** The hint changes now and then. The button is always called Write for screen readers. */
+function Ask() {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const t = setInterval(() => setI((n) => (n + 1) % ASKS.length), 4500);
+    return () => clearInterval(t);
+  }, []);
+  return (
+    <span key={i} className="ask">
+      {ASKS[i]}
+    </span>
+  );
+}
+
 function Composer({ collectionIds }: { collectionIds?: string[] }) {
   const { write } = useUi();
   return (
     <div className="composer">
-      <button className="write" onClick={() => write(undefined, collectionIds)}>
+      <button className="write" aria-label="Write" onClick={() => write(undefined, collectionIds)}>
         <Ic n="edit" />
-        <span>Write</span>
+        <Ask />
       </button>
       <Captures collectionIds={collectionIds} />
     </div>
@@ -37,11 +54,13 @@ function Composer({ collectionIds }: { collectionIds?: string[] }) {
 
 let calendarDay = ''; // Which day the calendar opens on.
 
-export function Home() {
+/** `onAddBackup` is set while the journal has no backup. */
+export function Home({ onAddBackup }: { onAddBackup?: () => void }) {
   const j = useJournal();
   const { go } = useUi();
   const rows = listed(j);
   const s = j.streak();
+  const [folding, setFolding] = useState(false);
   return (
     <>
       <Header title="Haven" />
@@ -49,6 +68,24 @@ export function Home() {
         <div>
           <h1>{longDate(isoDate())}</h1>
           <Composer />
+          {onAddBackup && rows.length > 0 && j.status.ready && j.status.online && (!j.settings.backupAsked || folding) && (
+            <section className={`note col backupNote ${folding ? 'gone' : ''}`} aria-label="Backup reminder">
+              <b>Add a backup code</b>
+              <p>If you forget your PIN, you’ll lose your journal unless you have a backup.</p>
+              <div className="caps">
+                <button className="btn pri" onClick={onAddBackup}>
+                  Create backup code
+                </button>
+                <button className="btn ghost" onClick={() => {
+                    setFolding(true);
+                    setTimeout(() => setFolding(false), 380);
+                    j.setSettings({ backupAsked: true });
+                  }}>
+                  Not now
+                </button>
+              </div>
+            </section>
+          )}
           {rows.length ? (
             <DayList
               rows={rows}
@@ -67,7 +104,9 @@ export function Home() {
         <aside className="aside">
           <button className={`plantcard ${plantDay(s.current) < 10 ? 'young' : ''}`} onClick={() => go({ v: 'streak' })} aria-label="Open streak page">
             <Plant streak={s.current} />
-            <b>{plural(s.current, 'day')} in a row</b>
+            <b>
+              <DaysInARow n={s.current} />
+            </b>
           </button>
         </aside>
       </div>
@@ -203,7 +242,7 @@ export function Calendar() {
               <span key={i}>{x}</span>
             ))}
           </div>
-          <div className="grid" ref={grid} onKeyDown={keys}>
+          <div className="grid" key={month} ref={grid} onKeyDown={keys}>
             {Array.from({ length: weekday(days[0]) }, (_, i) => (
               <span key={`x${i}`} />
             ))}
@@ -220,7 +259,7 @@ export function Calendar() {
                   onClick={() => pick(d)}
                 >
                   <span className="num">{Number(d.slice(8))}</span>
-                  <span className="mark">{n > 0 && <Leaves n={n} />}</span>
+                  <span className="mark" style={{ '--i': Number(d.slice(8)) } as React.CSSProperties}>{n > 0 && <Leaves n={n} />}</span>
                   {n ? <span className="cnt">{n}</span> : rest.has(d) ? <span className="rest">rest</span> : null}
                 </button>
               );
@@ -228,6 +267,7 @@ export function Calendar() {
           </div>
         </div>
         <aside className="dayp" aria-live="polite">
+          <div className="swap" key={day}>
           <h2>{relDate(day)}</h2>
           <p className="sub">{rows.length ? plural(rows.length, 'journal') : 'No journals'}</p>
           <div className="dayp-new">
@@ -241,6 +281,7 @@ export function Calendar() {
             <EntryRow key={r[0]} row={r} />
           ))}
           {!rows.length && <p className="hint">{day === today ? 'Today is still open.' : 'You can still add something for this day.'}</p>}
+          </div>
         </aside>
       </div>
     </>
@@ -260,6 +301,7 @@ export function Search() {
         text: [
           r[1].heading,
           r[1].body,
+          ...stickerNames(r[1].stickers),
           ...r[1].collectionIds.map((c) => j.collections.get(c)?.name),
           ...r[1].media.flatMap((m) => [m.caption, m.transcript?.text]),
         ]
@@ -296,7 +338,7 @@ export function Search() {
             <p className="sub" role="status">
               {plural(hits.length, 'match', 'matches')}
             </p>
-            <DayList rows={hits} />
+            <DayList rows={hits} find={text} />
           </>
         ) : (
           <Empty title="No matches">Try a shorter word, or a collection name.</Empty>
@@ -318,8 +360,11 @@ export function StreakPage() {
           <Plant streak={s.current} />
         </div>
         <div className="st-b">
-          <h1>{plural(s.current, 'day')} in a row</h1>
+          <h1>
+            <DaysInARow n={s.current} />
+          </h1>
           <p className="lead">{!s.current && s.best ? `Fresh start. Your best is ${plural(s.best, 'day')}.` : plantHint(s.current)}</p>
+          {s.current > 0 && <Track day={plantDay(s.current)} />}
           <dl className="facts">
             <div>
               <dt>Current plant</dt>

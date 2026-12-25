@@ -6,6 +6,7 @@ import { addDays, isoDate } from '../domain/streak';
 import type { Theme } from '../shared/gate';
 import type { Kind } from './capture';
 import { Ic, Leaves, plural } from './art';
+import { Sticker, stickerNames } from './stickers';
 
 export type Route =
   | { v: 'home' | 'calendar' | 'search' | 'streak' | 'settings' | 'security' | 'storage' | 'trash' | 'privacy' }
@@ -82,20 +83,37 @@ function Thumb({ m }: { m: Media }) {
   return url ? <img className="thumb" src={url} alt={photoAlt(m)} /> : <span className="thumb" />;
 }
 
-export function EntryRow({ row: [id, e] }: { row: Row }) {
+/** Marks the searched words. */
+function Found({ text, find }: { text: string; find?: string }) {
+  const i = find ? text.toLowerCase().indexOf(find) : -1;
+  if (i < 0) return text;
+  return (
+    <>
+      {text.slice(0, i)}
+      <mark>{text.slice(i, i + find!.length)}</mark>
+      {text.slice(i + find!.length)}
+    </>
+  );
+}
+
+export function EntryRow({ row: [id, e], find }: { row: Row; find?: string }) {
   const { go, journal } = useUi();
   const photo = e.media.find((m) => m.kind === 'photo');
   const audio = e.media.find((m) => m.kind === 'audio');
   const video = e.media.find((m) => m.kind === 'video');
   const clip = audio ?? video;
   const names = e.collectionIds.flatMap((c) => journal.collections.get(c)?.name ?? []);
-  const text = e.body.trim() || audio?.transcript?.text || photo?.caption || clip?.caption || (video ? 'Video' : audio ? 'Voice note' : '');
+  const text = e.body.trim() || audio?.transcript?.text || photo?.caption || clip?.caption || (video ? 'Video' : audio ? 'Voice note' : stickerNames(e.stickers).join(', '));
   return (
     <button className="row" onClick={() => go({ v: 'editor', id })}>
       <span className="row-t">
-        <b>{titleOf(e)}</b>
+        <b>
+          <Found text={titleOf(e)} find={find} />
+        </b>
         {e.conflictOf && <span className="badge">Two versions · open to choose</span>}
-        <span className="ex">{text.replace(/\s+/g, ' ').slice(0, 300)}</span>
+        <span className="ex">
+          <Found text={text.replace(/\s+/g, ' ').slice(0, 300)} find={find} />
+        </span>
         <span className="meta">
           <span>{fmtTime(e.entryTime)}</span>
           {names.length > 0 && <span>{names.join(', ')}</span>}
@@ -106,12 +124,19 @@ export function EntryRow({ row: [id, e] }: { row: Row }) {
           )}
         </span>
       </span>
+      {!!e.stickers?.length && (
+        <span className="rowStickers">
+          {e.stickers.slice(0, 2).map((s) => (
+            <Sticker key={s} id={s} />
+          ))}
+        </span>
+      )}
       {photo && <Thumb m={photo} />}
     </button>
   );
 }
 
-export function DayList({ rows, onDay }: { rows: Row[]; onDay?: (d: string) => void }) {
+export function DayList({ rows, onDay, find }: { rows: Row[]; onDay?: (d: string) => void; find?: string }) {
   const [max, setMax] = useState(100);
   const days = new Map<string, Row[]>();
   for (const r of rows.slice(0, max)) days.set(r[1].entryDate, [...(days.get(r[1].entryDate) ?? []), r]);
@@ -121,7 +146,7 @@ export function DayList({ rows, onDay }: { rows: Row[]; onDay?: (d: string) => v
         <section className="day" key={d}>
           <h2>{onDay ? <button className="daylink" onClick={() => onDay(d)}>{relDate(d)}</button> : relDate(d)}</h2>
           {list.map((r) => (
-            <EntryRow key={r[0]} row={r} />
+            <EntryRow key={r[0]} row={r} find={find} />
           ))}
         </section>
       ))}

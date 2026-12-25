@@ -182,6 +182,7 @@ test('change PIN, then recover with an optional code or passkey', async ({ page 
   await openMenu(page, 'Settings');
   await page.getByRole('button', { name: /^Privacy & unlock/ }).click();
   await page.getByRole('button', { name: /^Change PIN/ }).click();
+  await page.getByRole('button', { name: 'I just want a new one' }).click();
   await page.getByLabel('6-digit PIN').fill(PIN);
   await choosePin(page, '739104');
   await expect(page.getByText('PIN changed')).toBeVisible();
@@ -217,6 +218,10 @@ test('video, undo and redo', async ({ page }) => {
   await page.getByRole('button', { name: 'Add video' }).click();
   await page.getByRole('button', { name: 'Record video' }).click();
   await expect(page.getByText('Camera preview · Not recording')).toBeVisible();
+  // The picture is drawn to a canvas. Make sure it isn't blank.
+  const colours = () =>
+    page.getByLabel('Camera preview').evaluate((c: HTMLCanvasElement) => new Set(c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data).size);
+  await expect.poll(colours).toBeGreaterThan(3);
   await page.getByRole('button', { name: 'Start recording' }).click();
   await page.waitForTimeout(3500);
   await page.getByRole('button', { name: 'Stop and keep' }).click();
@@ -235,6 +240,50 @@ test('video, undo and redo', async ({ page }) => {
   await expect(clip).toBeVisible();
   await done(page);
   await synced(page);
+});
+
+test('stickers and smileys: add, undo, find on another device', async ({ page, browser }) => {
+  const email = newEmail();
+  await setUp(page, email);
+  await page.getByRole('button', { name: 'Write', exact: true }).click();
+  await body(page).fill('Long day');
+  await page.getByRole('button', { name: 'Add sticker' }).click();
+  await page.getByRole('button', { name: 'Work work work' }).click();
+  await page.getByRole('button', { name: 'Add 🎉' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
+  await expect(body(page)).toHaveValue('Long day🎉');
+  const stuck = page.getByRole('button', { name: 'Remove sticker: Work work work' });
+  await stuck.click();
+  await expect(stuck).toHaveCount(0);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect(stuck).toBeVisible();
+  await done(page);
+  await synced(page);
+  const [ctx, two] = await secondDevice(browser, email);
+  await two.getByRole('button', { name: 'Search journals' }).click();
+  await two.locator('#q').fill('work work');
+  await expect(two.getByRole('img', { name: 'Work work work' })).toBeVisible();
+  await ctx.close();
+});
+
+test('a cancelled camera request leaves nothing on', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { tracks: MediaStreamTrack[] };
+    w.tracks = [];
+    const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = async (c) => {
+      await new Promise((ok) => setTimeout(ok, 1500));
+      const s = await real(c);
+      w.tracks.push(...s.getTracks());
+      return s;
+    };
+  });
+  await setUp(page, newEmail());
+  await page.getByRole('button', { name: 'Add video' }).click();
+  await page.getByRole('button', { name: 'Record video' }).click();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  const states = () => page.evaluate(() => (window as unknown as { tracks: MediaStreamTrack[] }).tracks.map((t) => t.readyState));
+  await expect.poll(states).toEqual(['ended', 'ended']);
 });
 
 test('streak, celebration, calendar, collections, search and Trash', async ({ page }) => {
@@ -435,7 +484,7 @@ test('export opens without the app and matches', async ({ page }) => {
   expect(jpg.toString('latin1')).not.toContain('GPS-SECRET');
 });
 
-test('changing the journal key keeps entries and locks out the old PIN', async ({ page, browser }) => {
+test('changing a PIN someone else knows keeps entries and locks out the old PIN and backup code', async ({ page, browser }) => {
   const email = newEmail();
   await setUp(page, email);
   await write(page, 'Before the change', 'Old words');
@@ -443,19 +492,65 @@ test('changing the journal key keeps entries and locks out the old PIN', async (
   const [ctx, two] = await secondDevice(browser, email);
   await openMenu(page, 'Settings');
   await page.getByRole('button', { name: /^Privacy & unlock/ }).click();
-  await page.getByRole('button', { name: /^Change the journal key/ }).click();
-  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: /^Backup code/ }).click();
+  await page.getByLabel('6-digit PIN').fill(PIN);
+  const oldCode = await saveCode(page);
+  await expect(page.getByText('Backup code saved')).toBeVisible();
+  await page.getByRole('button', { name: /^Change PIN/ }).click();
+  await page.getByRole('button', { name: 'Someone else may know it' }).click();
   await page.getByLabel('6-digit PIN').fill(PIN);
   await choosePin(page, '739104');
+  await expect(page.getByText(/old PIN, backup code and passkeys no longer work/)).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Create backup code' }).click();
+  await page.getByLabel('6-digit PIN').fill('739104');
+  const newCode = await saveCode(page);
+  expect(newCode).not.toBe(oldCode);
+  await expect(page.getByText('Backup code saved')).toBeVisible();
   await expect(page.getByText('Before the change')).toBeVisible();
-  await expect(page.getByText(/Moving your journal/)).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByText(/Securing your journal/)).toHaveCount(0, { timeout: 30_000 });
 
-  await expect(two.getByText(/journal key was changed/)).toBeVisible({ timeout: 30_000 });
+  await expect(two.getByText(/PIN was changed on another device/)).toBeVisible({ timeout: 30_000 });
   await two.getByLabel('6-digit PIN').fill(PIN);
   await expect(two.getByText('That PIN didn’t match. Try again.')).toBeVisible();
   await unlock(two, '739104');
   await expect(two.getByText('Before the change')).toBeVisible();
   await ctx.close();
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Forgot PIN?' }).click();
+  await page.getByLabel('Backup code').fill(oldCode);
+  await page.getByRole('button', { name: 'Use backup code' }).click();
+  await expect(page.getByText('That didn’t open your journal.', { exact: false })).toBeVisible();
+  await page.getByLabel('Backup code').fill(newCode);
+  await page.getByRole('button', { name: 'Use backup code' }).click();
+  await choosePin(page, '260485');
+  await expect(page.getByText('Before the change')).toBeVisible();
+});
+
+test('the backup reminder appears after the first entry and stays dismissed', async ({ page, browser }) => {
+  const reminder = (p: Page) => p.getByRole('region', { name: 'Backup reminder' });
+  await setUp(page, newEmail());
+  await expect(reminder(page)).toHaveCount(0);
+  await write(page, 'First', 'One line');
+  await expect(reminder(page)).toBeVisible();
+  await reminder(page).getByRole('button', { name: 'Not now' }).click();
+  await expect(reminder(page)).toHaveCount(0);
+  await synced(page);
+  await page.reload();
+  await unlock(page);
+  await expect(page.getByText('First')).toBeVisible();
+  await expect(reminder(page)).toHaveCount(0);
+
+  const c = await browser.newContext();
+  const other = await c.newPage();
+  await setUp(other, newEmail());
+  await write(other, 'First', 'One line');
+  await reminder(other).getByRole('button', { name: 'Create backup code' }).click();
+  await other.getByLabel('6-digit PIN').fill(PIN);
+  await saveCode(other);
+  await expect(other.getByText('Backup code saved')).toBeVisible();
+  await expect(reminder(other)).toHaveCount(0);
+  await c.close();
 });
 
 test('deleting the account removes everything', async ({ page }) => {

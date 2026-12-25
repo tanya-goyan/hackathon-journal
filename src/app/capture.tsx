@@ -1,6 +1,7 @@
 /** Adding voice, video and photos: choose, record, review. Follows the mock's dialogs. */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { PhotoError } from '../data/jpeg';
+import { FACE_STICKERS, Lens, LOOKS, LOOKS_WORK, type FaceSticker, type LensState, type Look, type Shape } from '../data/lens';
 import { FREE_PLAN, LIMITS_MB, tooBig } from '../data/mediaStore';
 import { MAX_SECONDS, Recorder, transcription } from '../data/recorder';
 import type { VoiceChoice } from '../domain/entry';
@@ -115,6 +116,82 @@ const refused = (e: unknown, what: string) =>
     ? `Access blocked. Allow ${what} access in your browser settings, then try again.`
     : `Device unavailable. Check your ${what} connection or close other apps using it.`;
 
+const LENS_NOTES: Record<LensState, string> = {
+  loading: 'Getting stickers ready…',
+  ready: 'Stickers are added on this device. Your camera picture isn’t sent anywhere to do it.',
+  'no-face': 'Can’t see a face yet. Look at the camera.',
+  failed: 'Stickers don’t work here. Check your connection, or try another browser.',
+};
+
+/** Face stickers and colours, shared by the photo and video cameras. */
+function LensTray({ lens }: { lens: RefObject<Lens | null> }) {
+  const [sticker, setSticker] = useState<FaceSticker | null>(null);
+  const [look, setLook] = useState<Look | null>(null);
+  const [state, setState] = useState<LensState>('ready');
+  const wear = (id: FaceSticker | null) => {
+    if (!lens.current) return;
+    setSticker(id);
+    lens.current.onState = (s) => {
+      setState(s);
+      if (s === 'failed') setSticker(null);
+    };
+    void lens.current.wear(id);
+  };
+  const colour = (l: Look | null) => {
+    if (!lens.current) return;
+    lens.current.look = l;
+    setLook(l);
+  };
+  return (
+    <>
+      <div className="tray" role="group" aria-label="Stickers">
+        <button aria-pressed={!sticker} onClick={() => wear(null)}>
+          <span>
+            <svg viewBox="-24 -24 48 48" aria-hidden="true">
+              <path d="M-12 12L12 -12M-17 0a17 17 0 1 0 34 0a17 17 0 1 0 -34 0Z" fill="none" stroke="currentColor" strokeWidth="2.4" />
+            </svg>
+          </span>
+          None
+        </button>
+        {(Object.keys(FACE_STICKERS) as FaceSticker[]).map((id) => (
+          <button key={id} aria-pressed={sticker === id} onClick={() => wear(id)}>
+            <span className={sticker === id && state === 'loading' ? 'wait' : ''}>
+              <svg viewBox={FACE_STICKERS[id].box} aria-hidden="true" strokeLinecap="round">
+                {(FACE_STICKERS[id].shapes as Shape[]).map((s, i) => (
+                  <path
+                    key={i}
+                    d={s.d}
+                    fill={s.fill ?? 'none'}
+                    stroke={s.stroke === '#1c2b24' ? 'currentColor' : s.stroke}
+                    strokeWidth={s.w}
+                    transform={s.at && `translate(${s.at[0]} ${s.at[1]}) rotate(${s.at[2]}) scale(${s.at[3]})`}
+                  />
+                ))}
+              </svg>
+            </span>
+            {FACE_STICKERS[id].name}
+          </button>
+        ))}
+      </div>
+      {LOOKS_WORK && (
+        <div className="looks" role="group" aria-label="Colours">
+          <button aria-pressed={!look} onClick={() => colour(null)}>
+            Original
+          </button>
+          {(Object.keys(LOOKS) as Look[]).map((l) => (
+            <button key={l} aria-pressed={look === l} onClick={() => colour(l)}>
+              {LOOKS[l].name}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="fine" role="status">
+        {LENS_NOTES[state]}
+      </p>
+    </>
+  );
+}
+
 /** Voice and video recorder. */
 function Studio({ id, kind }: { id: string; kind: 'voice' | 'video' }) {
   const ui = useUi();
@@ -130,7 +207,10 @@ function Studio({ id, kind }: { id: string; kind: 'voice' | 'video' }) {
   const [, tick] = useState(0);
   const stream = useRef<MediaStream | null>(null);
   const rec = useRef<Recorder | null>(null);
-  const preview = useRef<HTMLVideoElement>(null);
+  const camera = useRef<HTMLVideoElement>(null);
+  const preview = useRef<HTMLCanvasElement>(null);
+  const lens = useRef<Lens | null>(null);
+  const closed = useRef(false);
   const meter = useRef<HTMLCanvasElement>(null);
 
   const release = () => {
@@ -143,8 +223,10 @@ function Studio({ id, kind }: { id: string; kind: 'voice' | 'video' }) {
     setPhase('waiting');
     try {
       const s = await Recorder.openDevices(tag, face);
+      // Cancelled while the browser was still asking.
+      if (closed.current) return s.getTracks().forEach((t) => t.stop());
       stream.current = s;
-      if (preview.current) preview.current.srcObject = s;
+      if (camera.current) camera.current.srcObject = s;
       setFacing(face);
       setPhase('ready');
     } catch (e) {
@@ -154,15 +236,22 @@ function Studio({ id, kind }: { id: string; kind: 'voice' | 'video' }) {
   };
 
   useEffect(() => {
+    closed.current = false;
     void transcription().then(setMode);
+    if (camera.current && preview.current) lens.current = new Lens(camera.current, preview.current);
     const timer = setInterval(() => tick((n) => n + 1), 500);
     return () => {
       clearInterval(timer);
       // Closed some other way, such as auto-lock. Slices are already saved, so keep what there is.
       const r = rec.current;
       rec.current = null;
-      if (r) void r.keep('').catch(() => {});
-      else release();
+      closed.current = true;
+      const off = () => {
+        lens.current?.stop();
+        release();
+      };
+      if (r) void r.keep('').catch(() => {}).finally(off);
+      else off();
     };
   }, []);
   useEffect(() => {
@@ -187,7 +276,12 @@ function Studio({ id, kind }: { id: string; kind: 'voice' | 'video' }) {
       levels.shift();
       levels.push(Math.min(108, Math.max(...data.map((n) => Math.abs(n - 128))) * 2));
       g.clearRect(0, 0, 720, 110);
-      levels.forEach((n, i) => g.fillRect(12 * i + 2, 55 - Math.max(5, n) / 2, 7, Math.max(5, n)));
+      levels.forEach((n, i) => {
+        g.globalAlpha = 0.35 + (0.65 * i) / 60;
+        g.beginPath();
+        g.roundRect(12 * i + 2, 55 - Math.max(7, n) / 2, 7, Math.max(7, n), 4);
+        g.fill();
+      });
     }, 60);
     return () => {
       clearInterval(timer);
@@ -198,7 +292,11 @@ function Studio({ id, kind }: { id: string; kind: 'voice' | 'video' }) {
   const start = async () => {
     if (!stream.current) return;
     const live = !video && j.settings.voiceChoice === 'transcribe' && mode ? mode : 'none';
-    const r = await Recorder.start(j, id, tag, stream.current, live);
+    // Video is recorded from the canvas, so stickers and colours are part of it.
+    const source = video ? new MediaStream([...preview.current!.captureStream(30).getVideoTracks(), ...stream.current.getAudioTracks()]) : stream.current;
+    const r = await Recorder.start(j, id, tag, source, live);
+    // Unplugged camera: keep what we have.
+    for (const t of video ? stream.current.getVideoTracks() : []) t.onended = () => void (rec.current && keep());
     r.onText = setText;
     r.onFail = (code) => setNote(code === 'storage-full' ? 'This device is out of space. Stop now to keep what you have.' : 'Part of this recording could not be saved.');
     r.onStop = () => void keep();
@@ -210,13 +308,14 @@ function Studio({ id, kind }: { id: string; kind: 'voice' | 'video' }) {
     rec.current = null;
     setPhase('saving');
     if (r) await r.keep(t);
+    release();
     ui.dialog(null);
   };
   const discard = async () => {
     const r = rec.current;
     rec.current = null;
     if (r) await r.discard();
-    else release();
+    release();
     ui.dialog(null);
   };
   const seconds = rec.current?.seconds ?? 0;
@@ -270,7 +369,8 @@ function Studio({ id, kind }: { id: string; kind: 'voice' | 'video' }) {
       </div>
       {video && phase !== 'error' && (
         <div id="screen">
-          <video ref={preview} muted autoPlay playsInline aria-label="Camera preview" />
+          <video ref={camera} className="feed" muted autoPlay playsInline aria-hidden="true" />
+          <canvas ref={preview} role="img" aria-label="Camera preview" />
           {phase === 'ready' && (
             <button className="btn flipLens" onClick={() => void open(facing === 'user' ? 'environment' : 'user')}>
               Flip camera
@@ -278,6 +378,7 @@ function Studio({ id, kind }: { id: string; kind: 'voice' | 'video' }) {
           )}
         </div>
       )}
+      {video && phase !== 'error' && phase !== 'saving' && <LensTray lens={lens} />}
       <div className="readout">
         <div className="state" role="status">
           {state}
@@ -349,6 +450,9 @@ function Camera({ id }: { id: string }) {
   const j = useJournal();
   const { dialog } = useUi();
   const video = useRef<HTMLVideoElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const lens = useRef<Lens | null>(null);
+  const [flash, setFlash] = useState(0);
   const stream = useRef<MediaStream | null>(null);
   const [shot, setShot] = useState<{ blob: Blob; url: string } | null>(null);
   const [facing, setFacing] = useState<'user' | 'environment'>('environment');
@@ -376,19 +480,19 @@ function Camera({ id }: { id: string }) {
     }
   };
   useEffect(() => {
+    lens.current = new Lens(video.current!, canvas.current!);
     void open('environment');
-    return release;
+    return () => {
+      lens.current?.stop();
+      release();
+    };
   }, []);
   useEffect(() => () => void (shot && URL.revokeObjectURL(shot.url)), [shot]);
 
   const take = async () => {
-    const v = video.current;
-    if (!v?.videoWidth) return setNote('No camera image. Try again.');
-    const c = document.createElement('canvas');
-    c.width = v.videoWidth;
-    c.height = v.videoHeight;
-    c.getContext('2d')!.drawImage(v, 0, 0);
-    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.92));
+    if (!video.current?.videoWidth) return setNote('No camera image. Try again.');
+    setFlash((n) => n + 1);
+    const blob = await new Promise<Blob | null>((ok) => canvas.current!.toBlob(ok, 'image/jpeg', 0.92));
     if (!blob) return setNote('No camera image. Try again.');
     release();
     setShot({ blob, url: URL.createObjectURL(blob) });
@@ -411,8 +515,16 @@ function Camera({ id }: { id: string }) {
         </button>
       </div>
       <div id="screen">
-        {shot ? <img src={shot.url} alt="Your photo" /> : <video ref={video} hidden={failed} muted autoPlay playsInline aria-label="Camera preview" />}
+        <video ref={video} className="feed" muted autoPlay playsInline aria-hidden="true" />
+        <canvas ref={canvas} hidden={failed || !!shot} role="img" aria-label="Camera preview" />
+        {shot && <img src={shot.url} alt="Your photo" />}
+        {flash > 0 && <div className="flash" key={flash} />}
       </div>
+      {!failed && (
+        <div className="lensTray" hidden={!!shot}>
+          <LensTray lens={lens} />
+        </div>
+      )}
       <p className="sub" role="status">
         {note}
       </p>

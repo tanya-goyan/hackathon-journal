@@ -199,7 +199,7 @@ export interface SecurityProps {
 }
 
 /** Asks for the current PIN, then shows the next step with the raw vault key. */
-function AfterPin(p: SecurityProps & { title: string; next: (vk: Bytes, pin: string) => ReactNode }) {
+function AfterPin(p: Pick<SecurityProps, 'data'> & { title: string; next: (vk: Bytes, pin: string) => ReactNode }) {
   const ui = useUi();
   const [body, setBody] = useState<ReactNode>(null);
   if (body) return body;
@@ -208,6 +208,73 @@ function AfterPin(p: SecurityProps & { title: string; next: (vk: Bytes, pin: str
       <p className="sub">Verify access before you {p.title}.</p>
       <EnterPin uid={ui.uid} slots={p.data.slots} label="Confirm PIN" onVk={(vk, pin) => setBody(p.next(vk, pin))} />
       <button className="btn ghost" onClick={() => ui.dialog(null)}>
+        Cancel
+      </button>
+    </Dialog>
+  );
+}
+
+/** Clears the key, reloads the unlock methods and says it worked. */
+function useFinish(reload: () => Promise<void>) {
+  const ui = useUi();
+  return async (vk: Bytes, text: string) => {
+    vk.fill(0);
+    await reload();
+    ui.dialog(null);
+    ui.toast(text);
+  };
+}
+
+/** Confirms the PIN, then creates a backup code. It replaces any earlier one. */
+export function AddBackupCode({ data, reload }: Pick<SecurityProps, 'data' | 'reload'>) {
+  const ui = useUi();
+  const finish = useFinish(reload);
+  return (
+    <AfterPin
+      data={data}
+      title="save a backup code"
+      next={(vk) => (
+        <SaveCode
+          onDone={async (m) => {
+            await changeSlots(ui.uid, vk, data.vault.vkVersion, [m], data.slots.filter((s) => s.type === 'recovery'));
+            await finish(vk, 'Backup code saved');
+          }}
+          wrap={(checking, group, body) => {
+            const c = codeCopy(checking, group);
+            return (
+              <Dialog key={String(checking)} title={c.title}>
+                <p className="sub">{c.text}</p>
+                {body}
+              </Dialog>
+            );
+          }}
+        />
+      )}
+    />
+  );
+}
+
+/** If someone else may know the PIN, the journal also gets a new key. People never need to know that. */
+function WhyChangePin({ onNew, onExposed }: { onNew: () => void; onExposed: () => void }) {
+  const j = useJournal();
+  const { dialog } = useUi();
+  const { online, pending, rotating } = j.status;
+  const wait = !online || pending > 0 || rotating;
+  useEffect(() => void j.flush(), []);
+  return (
+    <Dialog title="Why are you changing your PIN?">
+      <button className="btn" onClick={onNew}>
+        I just want a new one
+      </button>
+      <button className="btn" disabled={wait} onClick={onExposed}>
+        Someone else may know it
+      </button>
+      <p className="fine" role="status">
+        {wait
+          ? 'Waiting for your last changes to sync before the second option can be used.'
+          : 'The second option also protects your journal from anyone who used your PIN. You’ll need a new backup code or passkey afterwards.'}
+      </p>
+      <button className="btn ghost" onClick={() => dialog(null)}>
         Cancel
       </button>
     </Dialog>
@@ -249,13 +316,25 @@ export function Security(p: SecurityProps) {
     void Promise.all(passkeys.map(async (s) => [s.id, await j.slotLabel(s)] as const)).then((x) => setLabels(Object.fromEntries(x)));
   }, [p.data]);
 
-  const finish = async (vk: Bytes, text: string) => {
-    vk.fill(0);
-    await p.reload();
-    ui.dialog(null);
-    ui.toast(text);
-  };
-  const ask = (title: string, next: (vk: Bytes, pin: string) => ReactNode) => ui.dialog(<AfterPin {...p} title={title} next={next} />);
+  const finish = useFinish(p.reload);
+  const ask = (title: string, next: (vk: Bytes, pin: string) => ReactNode) => ui.dialog(<AfterPin data={p.data} title={title} next={next} />);
+  const changePin = () =>
+    ask('change your PIN', (vk) => (
+      <ChoosePin
+        cancel="Cancel"
+        onCancel={() => ui.dialog(null)}
+        onDone={async (pin) => {
+          await changeSlots(ui.uid, vk, vault.vkVersion, [pinMethod(pin)], pinSlots(slots));
+          await finish(vk, 'PIN changed');
+        }}
+        wrap={(again, body) => (
+          <Dialog key={String(again)} title={again ? 'Confirm your PIN' : 'Choose a new PIN'}>
+            <p className="sub">{again ? 'Repeat the same six digits.' : 'Your entries won’t change.'}</p>
+            {body}
+          </Dialog>
+        )}
+      />
+    ));
 
   return (
     <>
@@ -268,49 +347,14 @@ export function Security(p: SecurityProps) {
           title="Change PIN"
           hint="The new PIN works on all your devices"
           disabled={!online}
-          onClick={() =>
-            ask('change your PIN', (vk) => (
-              <ChoosePin
-                cancel="Cancel"
-                onCancel={() => ui.dialog(null)}
-                onDone={async (pin) => {
-                  await changeSlots(ui.uid, vk, vault.vkVersion, [pinMethod(pin)], pinSlots(slots));
-                  await finish(vk, 'PIN changed');
-                }}
-                wrap={(again, body) => (
-                  <Dialog key={String(again)} title={again ? 'Confirm your PIN' : 'Choose a new PIN'}>
-                    <p className="sub">{again ? 'Repeat the same six digits.' : 'Your entries won’t change.'}</p>
-                    {body}
-                  </Dialog>
-                )}
-              />
-            ))
-          }
+          onClick={() => ui.dialog(<WhyChangePin onNew={changePin} onExposed={p.onRotate} />)}
         />
         <h2>Backup, if you want one</h2>
         <Option
           title={hasCode ? 'New backup code' : 'Backup code'}
           hint={hasCode ? 'The old code stops working' : 'Opens your journal if you forget your PIN'}
           disabled={!online}
-          onClick={() =>
-            ask('save a backup code', (vk) => (
-              <SaveCode
-                onDone={async (m) => {
-                  await changeSlots(ui.uid, vk, vault.vkVersion, [m], slots.filter((s) => s.type === 'recovery'));
-                  await finish(vk, 'Backup code saved');
-                }}
-                wrap={(checking, group, body) => {
-                  const c = codeCopy(checking, group);
-                  return (
-                    <Dialog key={String(checking)} title={c.title}>
-                      <p className="sub">{c.text}</p>
-                      {body}
-                    </Dialog>
-                  );
-                }}
-              />
-            ))
-          }
+          onClick={() => ui.dialog(<AddBackupCode data={p.data} reload={p.reload} />)}
         />
         <Option
           title="Passkey"
@@ -349,7 +393,7 @@ export function Security(p: SecurityProps) {
                       })
                     }
                   >
-                    If a device was stolen, use “Change the journal key” instead. That also locks out anyone who copied the old key.
+                    If a device was stolen, use Change PIN instead and choose “Someone else may know it”.
                   </Confirm>,
                 )
               }
@@ -367,19 +411,6 @@ export function Security(p: SecurityProps) {
           value={j.settings.autoLockMinutes}
           options={[1, 5, 15, 30, 60].map((n) => [n, `${n} min`])}
           onChange={(v) => j.setSettings({ autoLockMinutes: Number(v) })}
-        />
-        <Option
-          title="Change the journal key"
-          hint="If someone else may have your PIN or an unlocked device"
-          disabled={!online || j.status.pending > 0 || j.status.rotating}
-          value={j.status.rotating ? 'In progress' : undefined}
-          onClick={() =>
-            ui.dialog(
-              <Confirm title="Change the journal key?" yes="Continue" onYes={p.onRotate}>
-                Your entries are locked with a new key, and you choose a new PIN. Any backup code or passkey stops working, so add new ones afterwards.
-              </Confirm>,
-            )
-          }
         />
         <Option title="Lock now" hint="Clear this screen until you enter your PIN" onClick={ui.lock} />
       </div>

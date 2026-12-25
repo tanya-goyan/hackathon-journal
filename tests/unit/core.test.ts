@@ -180,6 +180,10 @@ describe('merge table from plan section 12', () => {
     const r = mergeEntries(b, m({ collectionIds: ['a', 'b', 'c'] }), m({ collectionIds: ['a', 'd'] }, 2), 'id');
     expect(r.merged.collectionIds.sort()).toEqual(['a', 'c', 'd']);
   });
+  it('combines stickers, including on entries made before stickers existed', () => {
+    const r = mergeEntries(base, m({ stickers: ['work'] }), m({ stickers: ['win'] }, 2), 'id');
+    expect(r.merged.stickers?.sort()).toEqual(['win', 'work']);
+  });
   it('text beats trash', () => {
     const r = mergeEntries(base, m({ body: 'New words' }), m({ trashedAt: 9 }, 2), 'id');
     expect([r.merged.trashedAt, r.merged.body]).toEqual([null, 'New words']);
